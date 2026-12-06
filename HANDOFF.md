@@ -12,7 +12,7 @@ This file is the local copy of the Claude Doc https://claude.ai/artifact/DUNwrU3
 
 | Item | State |
 | --- | --- |
-| Fork `leejjoon/astro-paper-orchestra`, branch `astro-bizrouter-ads` | Pushed at `c816f18`. SSH push fails on this machine (no key in the agent); push over HTTPS with `git -c credential.helper= -c credential.helper='!gh auth git-credential' push https://github.com/leejjoon/astro-paper-orchestra.git astro-bizrouter-ads` |
+| Fork `leejjoon/astro-paper-orchestra`, branch `astro-bizrouter-ads` | Pushed at `0f7894d`. SSH push fails on this machine (no key in the agent); push over HTTPS with `git -c credential.helper= -c credential.helper='!gh auth git-credential' push https://github.com/leejjoon/astro-paper-orchestra.git astro-bizrouter-ads` |
 | Paper draft | `work/paper1/refine/round_1/final_refined_paper.tex` + `.pdf`, 30 pages, 16 figures; latest paper-repo commit `15cf53a` |
 | Paper repo `tellurix_paper1` | Local only, no remote |
 | Code repo `/home/jjlee/work/lblrtm` (GitHub `leejjoon/tellurix`) | Pushed at `a516108` |
@@ -23,7 +23,7 @@ This file is the local copy of the Claude Doc https://claude.ai/artifact/DUNwrU3
 
 The retrospective's sections 10–12 are the work queue. Two tracks:
 
-1. **Improve the tool** (Recommendations below): #2, #4, #6 and the refine-round part of #3 are done. Next: #1 (passages instead of abstracts for the writer, the largest).
+1. **Improve the tool** (Recommendations below): #2, #4, #6 and the refine-round part of #3 are done. #1 (passages instead of abstracts for the writer) is designed in `design/01-passages-for-the-writer.md`; its stage A is built. Next: fetch the library's missing full texts (`run_steps.py fulltexts`, then papertrail's new inbox page, branch `inbox` in papertrail, for hand downloads), a write-only trial of stage A in a scratch workdir, then stage B.
 2. **Package the procedures as agent skills** (Skill candidates below): S3 `step-runner-review-gate` is built (`skills/step-runner-review-gate/`, symlinked into `~/.claude/skills`); use it for every pipeline step.
 
 The web front end (section 12 below) is a later step and builds on both.
@@ -175,7 +175,7 @@ Five of the eleven are done (#2, #4, #6, #9, #11) and #3 is partly done; the res
 
 | # | Recommendation | Why | Status |
 | --- | --- | --- | --- |
-| 1 | **Feed the writer passages, not abstracts:** before `write`, search the corpus for each planned claim and pass the relevant passages | Prevents unsupported claims instead of catching them afterwards | Not started |
+| 1 | **Feed the writer passages, not abstracts:** before `write`, search the corpus for each planned claim and pass the relevant passages | Prevents unsupported claims instead of catching them afterwards | In progress, see `design/01-passages-for-the-writer.md`. Offline tests against the first full citecheck: 8 of the 12 bad citations were the authors' own numbers or versions put in a citation, and outline-based passage search beat chance only modestly. Stage A built: per-section citation candidates fixed (must-cites were never placed), a writer rule on numbers in citations, and citecheck's "Numbers not in the cited paper" (catches 7 of the 8). Decided: fetch full texts for the whole library before `write`; stage B (claim-free summaries) approved, after stage A is measured |
 | 2 | **Fail loudly:** an HTTP error in a sub-step is a failure, not "no issues found"; write progress to a file | Refine's 413s passed silently; logs were buffered | Done (`79cc0b3`): sub-step failures are errors, steps exit 3 and write `logs/<time>_<step>.status.json`; output is line-buffered. The 413 itself is fixed (`a777beb`): BizRouter requests are kept under 8 MB by shrinking images |
 | 3 | **One source of truth per artifact:** reference materials, figures, captions and bibliography from one place; at least, copy each new round from the previous round | Every fix had to be made in up to four places | Partly done (`c816f18`): a new refine round builds from the previous round's `.bib`, classes and figures. Figures and captions are still copied into `raw_materials/` and `latex_writeup/` |
 | 4 | **Outline knows about user figures** | It planned to redraw all 14 | Done: the outline gets the registered user figures and must place each in `section_plan` without replanning it; a warning lists any planned figure or unplaced user figure. A live run on Paper I's materials planned 0 figures and placed all 14 |
@@ -233,6 +233,7 @@ The review pane is the centre; the rail picks the step, the evidence pane explai
 - [x] Rebuild the Overleaf zip: superseded by the git sync (`.overleaf-tools/sync.sh`, `15cf53a`)
 - [ ] Check the current draft against the formatting review run on the 2026-11-27 PDF: "Section 7.0.0.0" and "Section 3.0.0.0" references (`\label` in an unnumbered `\paragraph`), abstract ~280 words (limit 250), orphaned heading 2.3, overlapping tick labels in Figs. 7 and 11, a clipped x label in Fig. 4, table headers without units
 - [ ] The user deletes the empty `refs_corpus/kb.sqlite`
+- [ ] Full texts for the 27 library papers the corpus lacks. `fulltexts` ran on 2026-12-06: 13 were fetched (7 publisher EPUBs, 2 publisher PDFs, 4 arXiv-only PDFs, all checked) and wait to be converted; 14 need a hand download. Run `papertrail inbox --wanted work/paper1/wanted_fulltexts.json` to drop in hand downloads (arXiv only for arXiv-only papers; the page asks before converting more than 30). Kjærsgaard 2021 (arXiv) may be earlier work of the TAU paper (Kjærsgaard 2023, in the corpus); JAX has no ADS record or DOI
 - [ ] Tool recommendations and skills above
 
 ### Commands (as used)

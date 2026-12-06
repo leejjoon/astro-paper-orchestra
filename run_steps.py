@@ -73,6 +73,8 @@ DEFAULT_CONFIG = {
     # reviews its own revisions. Use another family (e.g. openai/gpt-5.5; Anthropic models
     # refused a whole paper through BizRouter with finish_reason=content_filter).
     "review_model": None,
+    # papertrail inbox: ask before converting more than this many papers in one go
+    "convert_ask_above": 30,
     "plotting_model": "google/gemini-3.1-pro-preview",
     "image_model": "google/gemini-3-pro-image",
     "plotting_max_critic_rounds": 3,
@@ -676,10 +678,53 @@ def cmd_citecheck(args):
                                     args.mode, stats, fixes)
     print("   " + ", ".join(f"{k}: {v}" for k, v in counts.items() if v))
     print(f"   model calls: {stats.calls}; prompt characters: {stats.prompt_chars}")
+    numbered = [r for r in rows if r.get("numbers_not_in_paper")]
+    if numbered:
+        from utils import step_problems
+        step_problems.warning("citecheck: numbers",
+                              f"{len(numbered)} citation(s) have numbers nearby that the cited paper "
+                              f"never gives; see 'Numbers not in the cited paper' in the report")
     if fixes:
         print(f"   proposed fixes: {sum(f['status'] == 'passes' for f in fixes)} pass, "
               f"{sum(f['status'] != 'passes' for f in fixes)} do not")
     report(t0, [stem + "_citecheck.md", stem + "_citecheck.json"])
+
+
+def cmd_fulltexts(args):
+    """Fetch full texts for every paper in the writer's library, then list what is still missing
+    for papertrail's inbox page (download by hand, drop in, convert)."""
+    from utils import citecheck, fulltext_fetch
+    work = Work(args.workdir)
+    cfg = work.load_config()
+    corpus_root = osp.abspath(args.corpus or cfg.get("refs_corpus") or "")
+    if not osp.exists(osp.join(corpus_root, "data", "kb.sqlite")):
+        sys.exit(f"No papertrail corpus at {corpus_root}; set refs_corpus in config.json.")
+    library = json.load(open(work.citation_map))
+    bib_path = osp.join(work.latex, "references.bib")
+    papers = fulltext_fetch.bib_papers(library.keys(), open(bib_path).read())
+    corpus = citecheck.Corpus(corpus_root)
+    sources = osp.join(corpus_root, "sources")
+    todo = [p for p in papers if not (p["bibcode"] and corpus.has(citecheck.corpus_doc_id(p["bibcode"])))]
+    print(f">> {len(papers)} library papers; {len(papers) - len(todo)} already have full text in the corpus.")
+    if args.no_fetch:
+        manifest_path = osp.join(sources, "manifest.json")
+        manifest = json.load(open(manifest_path)) if osp.exists(manifest_path) else {}
+    else:
+        print(f">> Fetching {len(todo)} publisher-direct (arXiv only for arXiv-only papers) into {sources}")
+        manifest = fulltext_fetch.fetch_all(todo, sources, retry_failed=args.retry_failed)
+    wanted = fulltext_fetch.wanted_list(todo, manifest, corpus.has, library)
+    out = args.out or osp.join(work.root, "wanted_fulltexts.json")
+    with open(out, "w") as f:
+        json.dump({"corpus": corpus_root, "sources": sources,
+                   "convert_ask_above": int(cfg.get("convert_ask_above", 30)),
+                   "papers": wanted}, f, indent=1, ensure_ascii=False)
+    received = sum(bool(w["file"]) for w in wanted)
+    print(f">> {len(wanted)} papers still lack full text in the corpus: {received} downloaded and "
+          f"waiting to be converted, {len(wanted) - received} to download by hand.")
+    print(f"   Wanted list: {out}")
+    pt = cfg.get("papertrail_python") or "python"
+    print(f"   Open the inbox:  {pt} -m papertrail.cli inbox --wanted {out}")
+    print("   (then http://127.0.0.1:8020/; from another machine: ssh -L 8020:127.0.0.1:8020 <this host>)")
 
 
 def cmd_citefix(args):
@@ -785,6 +830,13 @@ def main():
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
     sp.add_argument("--sources", nargs="*", help="Extra source files (e.g. current JSON reports).")
     sp.add_argument("--show", type=int, default=30, help="How many findings to print.")
+
+    sp = add("fulltexts", cmd_fulltexts, "Fetch full texts for the whole library; list the rest "
+             "for papertrail's inbox page.", model=False)
+    sp.add_argument("--corpus", help="papertrail corpus root (default: refs_corpus in config.json).")
+    sp.add_argument("--no-fetch", action="store_true", help="Only write the wanted list.")
+    sp.add_argument("--retry-failed", action="store_true", help="Retry papers that failed before.")
+    sp.add_argument("--out", help="Wanted list path (default: <workdir>/wanted_fulltexts.json).")
 
     sp = add("citecheck", cmd_citecheck, "Check each citation against the cited paper's full text.")
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")

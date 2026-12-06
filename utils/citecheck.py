@@ -154,6 +154,11 @@ def bib_bibcodes(bib_text: str) -> Dict[str, Optional[str]]:
     return out
 
 
+def corpus_doc_id(bibcode: Optional[str]) -> Optional[str]:
+    """The corpus doc id for a bibcode or DOI id: papertrail ids use '+' for '&' (A&A -> A+A)."""
+    return bibcode.replace("&", "+") if bibcode else None
+
+
 # --- the corpus ----------------------------------------------------------------------------
 
 def _norm(s: str, tag: str = "") -> str:
@@ -366,7 +371,7 @@ def run(tex: str, bib_text: str, corpus_root: str, model: str, cache_path: str,
     rows = []
     for o in occs:
         bib = o.get("bibcode") or bibcodes.get(o["key"])
-        doc_id = bib.replace("&", "+") if bib else None
+        doc_id = corpus_doc_id(bib)
         o = {**o, "bibcode": bib, "doc_id": doc_id}
         if (not doc_id or not corpus.has(doc_id)) and o["key"] in (author_checked or {}):
             rows.append({**o, "verdict": "author_checked", "read": "", "attributed_claim": "",
@@ -641,6 +646,60 @@ def draft_sections(tex: str) -> List[Tuple[int, str]]:
     return out
 
 
+# --- numbers next to a citation that the cited paper never gives ---------------------------
+
+_NUM = re.compile(r"(?<![\w.\\])(\d+(?:\.\d+)?)")
+
+
+def _plain_numbers(text: str) -> set:
+    """Numbers in text, LaTeX markup removed: '45{,}000' -> 45000; years and single digits skipped."""
+    t = re.sub(r"\\(?:label|ref|eqref|[cC]ref|cite\w*)\*?(?:\[[^\]]*\])*\{[^}]*\}", " ", text)
+    t = re.sub(r"\\(?:mathrm|text|rm|mathit)\{([^}]*)\}", r"\1", t)
+    t = t.replace("{,}", "").replace("{}", "")
+    t = re.sub(r"(\d),(\d{3})", r"\1\2", t)
+    return {m for m in _NUM.findall(t)
+            if not re.fullmatch(r"(19|20)\d\d", m) and len(m.replace(".", "")) >= 2}
+
+
+def cited_clause(sentence: str) -> str:
+    """The part of a citing sentence that speaks about the cited paper: the citation's own
+    bracket note, the clause before it (back to ';', '(' or a 'whose'/'which') and a few
+    words after it (up to ';' or ')'). `sentence` marks the citation with ⟦ ⟧."""
+    if "⟦" not in sentence or "⟧" not in sentence:
+        return sentence
+    i, j = sentence.index("⟦"), sentence.index("⟧")
+    note = " ".join(re.findall(r"\[([^\]]*)\]", sentence[i + 1:j]))
+    before, after = sentence[:i], sentence[j + 1:]
+    b = max(before.rfind(";"), before.rfind("("), before.rfind(", whose"), before.rfind(" which"))
+    pre = before[b + 1:] if b >= 0 else before
+    m = re.search(r"[;)]|, (?:while|whereas|and we|we)\b", after)
+    post = after[:m.start()] if m else after
+    return " ".join([note, " ".join(pre.split()[-25:]), " ".join(post.split()[:15])])
+
+
+def flag_numbers(rows: List[Dict], corpus: Corpus) -> int:
+    """Set row["numbers_not_in_paper"]: numbers in the cited clause that occur nowhere in the
+    cited paper's full text. A hint for review, not a verdict: the clause may also hold this
+    work's own results. Rows without full text are skipped. Returns how many rows are flagged."""
+    paper_nums: Dict[str, set] = {}
+    flagged = 0
+    for r in rows:
+        doc = r.get("doc_id")
+        if not doc or not corpus.has(doc):
+            continue
+        if doc not in paper_nums:
+            text = " ".join(n[3] for n in corpus.nodes(doc))
+            # any digit run counts on the paper's side ("v3.1", "R=40000"), so only real absences flag
+            paper_nums[doc] = set(re.findall(r"\d+(?:\.\d+)?", re.sub(r"(\d),(\d{3})", r"\1\2", text)))
+        miss = sorted(_plain_numbers(cited_clause(r.get("sentence", ""))) - paper_nums[doc])
+        if miss:
+            r["numbers_not_in_paper"] = miss
+            flagged += 1
+        else:
+            r.pop("numbers_not_in_paper", None)
+    return flagged
+
+
 def annotate_evidence(rows: List[Dict], corpus: Corpus, tex: str) -> None:
     """Add the draft section to each row and the cited paper's section/page to each evidence quote."""
     secs = draft_sections(tex)
@@ -656,6 +715,7 @@ def annotate_evidence(rows: List[Dict], corpus: Corpus, tex: str) -> None:
         for e in r.get("evidence", []):
             m = meta_cache[doc].get(e.get("node_id"), {})
             e["section"], e["block_type"], e["page"] = m.get("section", ""), m.get("block_type", ""), m.get("page")
+    flag_numbers(rows, corpus)
 
 
 def _evidence_md(rows: List[Dict], published: Dict[str, Dict], base_url: str) -> List[str]:
@@ -719,6 +779,17 @@ def write_report(rows: List[Dict], published: Dict[str, Dict], tex_path: str, ou
         for f in fixes:
             L.append(f"| `{f['id']}` | {f['line']} | {f['key']} | {f['kind']} | {f['status']} | "
                      f"{cell(f['old'])} → **{cell(f['new'])}** |")
+    numbered = [r for r in rows if r.get("numbers_not_in_paper")]
+    if numbered:
+        L += ["", "## Numbers not in the cited paper", "",
+              "Numbers next to a citation that occur nowhere in the cited paper's text. Often this "
+              "work's own value put inside a citation; sometimes only a different notation. Check "
+              "each: state our own values as ours, and cite the paper only for what it says.", "",
+              "| line | key | verdict | numbers | sentence |", "|---|---|---|---|---|"]
+        for r in sorted(numbered, key=lambda r: int(r["line"]) if str(r["line"]).isdigit() else 0):
+            sent = re.sub(r"\s+", " ", r.get("sentence", "")).replace("⟦", "**").replace("⟧", "**")
+            L.append(f"| {r['line']} | {r['key']} | {r['verdict']} | {', '.join(r['numbers_not_in_paper'])} "
+                     f"| {cell(sent)} |")
     L += ["", "## All citations", "",
           "| line | key | verdict | read | what the draft attributes | explanation | open |",
           "|---|---|---|---|---|---|---|"]

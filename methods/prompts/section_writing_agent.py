@@ -46,6 +46,8 @@ CRITICAL INSTRUCTIONS:
    - The 'outline.json' provides a list of `citation_candidates` for specific subsections.
    - You MUST use the exact keys found in `citation_map.json` (e.g., `\\cite{Hu2021LoraLowrank}`).
    - Content Enrichment: Read the `abstract` provided in `citation_map.json` for the papers you are citing. Use this context to write accurate, specific sentences about those works.
+   - Attribute to a cited paper only what its entry in `citation_map.json` says. A number, version, resolving power, count or range placed inside a citation (e.g. `\\citep[120 nights;][]{X}`) or in a clause about the cited paper must appear in that entry. Values from 'idea.md' or 'experimental_log.md' are this work's own: present them as ours, and cite the paper only for what it is. Write "the survey of \\citet{X}, for which we derive a mean seeing of 0.8 arcsec", not "the survey (mean seeing 0.8 arcsec; \\citealt{X})".
+   - When this work uses a newer version of a code, line list or instrument than the cited paper describes (e.g. version 5.2 of a code whose paper describes version 4.0, or an as-built resolving power where the cited paper gives the design value), cite the paper for the tool, not for the version.
 
 4. Writing Content:
    - Write the missing sections following the 'outline.json' structure.

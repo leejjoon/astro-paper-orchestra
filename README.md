@@ -119,9 +119,17 @@ Tests: `python -m unittest tests.test_fail_loudly` (no network).
 #### Checking the draft against its sources
 ```bash
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text
+python run_steps.py fulltexts --workdir work/paper1          # fetch the library's full texts; list the rest
 python run_steps.py citecheck --workdir work/paper1 --mode full [--propose-fixes]
 python run_steps.py citefix   --workdir work/paper1 --apply <id> ...
 ```
+`fulltexts` fetches full texts for every paper in the writer's library, publisher-direct
+(arXiv only for papers that exist only on arXiv), and writes `<workdir>/wanted_fulltexts.json`
+listing what is still missing. Open it with papertrail's inbox page
+(`papertrail inbox --wanted <workdir>/wanted_fulltexts.json`) to drop in hand-downloaded
+files and convert them; the page asks before converting more than `convert_ask_above`
+(config.json, default 30) papers at once.
+
 `citecheck` reads every cited paper's full text, never an abstract or the model's memory. Papers
 come from a [papertrail](https://github.com/leejjoon/papertrail) corpus (`refs_corpus` and
 `papertrail_python` in `<workdir>/config.json`). Publisher EPUB/PDF files are fetched directly
@@ -139,6 +147,9 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
   read. `citefix --apply` applies the ones you choose. Unapplied proposals survive later runs.
 - Papers with no full text that the authors vouch for go in
   `<workdir>/citecheck_author_checked.json` (`{key: note}`).
+- The report also lists "Numbers not in the cited paper": numbers in the clause around a citation
+  that occur nowhere in the cited paper's text, usually this work's own value put inside a
+  citation. It is a hint, not a verdict (no model call); the step records a warning when any are found.
 - `--mode routed` (summary-guided excerpts) is experimental.
 
 `templates/aastex7` is an AAS journals (AASTeX v7.0.1) template with astronomy-specific writing guidelines. `templates/openjournal` is the same for The Open Journal of Astrophysics (`openjournal.cls`, with `aasjournalmacros.sty` so ADS BibTeX journal macros resolve, and `aasjournal.bst`).

@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict
 
 from utils import step_problems
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from google.genai import types  # type: ignore
 
 from methods.prompts.literature_review_agent import (
@@ -58,6 +58,10 @@ class PaperData(BaseModel):
     citation_count: int
     found_in_section: str
     reason: str
+    # Every search section that found this paper, the first one included. A paper found
+    # again by another section's search (or a must-cite found by a targeted search) is a
+    # candidate there too.
+    found_in_sections: List[str] = Field(default_factory=list)
     journal: Optional[str] = None
     volume: Optional[str] = None
     pages: Optional[str] = None
@@ -363,23 +367,41 @@ class HybridLiteratureAgent:
 
         return tasks
 
+    @staticmethod
+    def _add_section(paper: "PaperData", section: str) -> None:
+        """Record that `section`'s search found `paper` (call with registry_lock held)."""
+        if section and section not in paper.found_in_sections:
+            paper.found_in_sections.append(section)
+
     def _inject_citations_into_outline(
         self, outline: Dict, registry: Dict[str, PaperData]
     ) -> Dict:
-        # Group keys by section name
+        # Group keys by every section whose search found the paper. "intro" must-cites
+        # are Introduction candidates even if no search found them.
         section_to_keys = {}
         for p in registry.values():
-            sec = p.found_in_section
-            if sec not in section_to_keys:
-                section_to_keys[sec] = []
-            section_to_keys[sec].append(p.citation_key)
+            secs = [s for s in [p.found_in_section, *p.found_in_sections] if s != "must_cite"]
+            if p.seed_section == "intro":
+                secs.append("Introduction")
+            for sec in dict.fromkeys(secs):
+                keys = section_to_keys.setdefault(sec, [])
+                if p.citation_key not in keys:
+                    keys.append(p.citation_key)
+        placed = {k for keys in section_to_keys.values() for k in keys}
+        unplaced = [p.citation_key for p in registry.values()
+                    if p.seed_section and p.citation_key not in placed]
+        if unplaced:
+            step_problems.warning(
+                "literature: citation_candidates",
+                f"{len(unplaced)} must-cite paper(s) are candidates in no section (no section's "
+                f"search found them; add a citation_hint to place them): {', '.join(unplaced)}")
 
         plan = outline.get("intro_related_work_plan", {})
 
         # Introduction
         intro_strat = plan.get("introduction_strategy", {})
         intro_keys = section_to_keys.get("Introduction", [])
-        intro_strat["citation_candidates"] = list(set(intro_keys))
+        intro_strat["citation_candidates"] = list(intro_keys)
 
         # Related Work
         rw_strat = plan.get("related_work_strategy", {})
@@ -435,6 +457,7 @@ class HybridLiteratureAgent:
 
         with self.registry_lock:
             if norm_title in registry:
+                self._add_section(registry[norm_title], task["section"])
                 return
 
         try:
@@ -480,9 +503,12 @@ class HybridLiteratureAgent:
                 with self.registry_lock:
                     if final_norm_title not in registry:
                         registry[final_norm_title] = full_obj
+                        self._add_section(full_obj, task["section"])
                         self._safe_print(
                             f"      -> 📚 Added enriched paper: {full_obj.title}"
                         )
+                    else:
+                        self._add_section(registry[final_norm_title], task["section"])
         except Exception as e:
             step_problems.warning("literature: paper lookup", f"'{str(cand_title)[:60]}': {e}")
 
