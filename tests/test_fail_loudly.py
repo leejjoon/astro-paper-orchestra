@@ -1,4 +1,5 @@
-"""Sub-step failures are recorded and make the step fail; nothing reaches the network.
+"""Sub-step failures are recorded and make the step fail; BizRouter requests fit its size
+limit. Nothing reaches the network.
 
 Run from the repository root:  python -m unittest tests.test_fail_loudly
 """
@@ -54,6 +55,46 @@ class Retries(unittest.TestCase):
         e.code = 404
         self.assertEqual(gemini_utils.http_status(e), 404)
         self.assertIsNone(gemini_utils.http_status(Exception("no status")))
+
+
+class RequestSize(unittest.TestCase):
+    """Images are shrunk so a BizRouter request stays under its body limit."""
+
+    def png(self, w=1200, h=1600, seed=0):
+        import cv2
+        import numpy as np
+        img = np.random.default_rng(seed).integers(0, 256, (h, w, 3), dtype=np.uint8)  # incompressible
+        return cv2.imencode(".png", img)[1].tobytes()
+
+    def content(self, n):
+        return [{"type": "text", "text": "prompt"}] + \
+               [bizrouter_utils._image_part(self.png(seed=i)) for i in range(n)]
+
+    def test_small_request_is_unchanged(self):
+        c = self.content(1)
+        self.assertIs(bizrouter_utils.fit_images(c, max_bytes=10**8), c)
+
+    def test_large_request_is_shrunk_under_the_limit(self):
+        c = self.content(3)
+        limit = bizrouter_utils._request_bytes(c, []) // 4
+        out = bizrouter_utils.fit_images(c, max_bytes=limit)
+        self.assertLessEqual(bizrouter_utils._request_bytes(out, []), limit)
+        self.assertEqual(len(out), len(c))
+        self.assertTrue(all(p["image_url"]["url"].startswith("data:image/jpeg") for p in out[1:]))
+
+    def test_impossible_limit_fails_before_sending(self):
+        with self.assertRaisesRegex(ValueError, "Request too large for BizRouter"):
+            bizrouter_utils.fit_images(self.content(2), max_bytes=10_000)
+
+    def test_too_large_is_not_retried(self):
+        gen = mock.Mock(side_effect=ValueError("Request too large for BizRouter: 40 MB"))
+        with mock.patch.object(bizrouter_utils, "USE_BIZROUTER", True), \
+             mock.patch.object(bizrouter_utils, "generate_text", gen), \
+             mock.patch.object(gemini_utils, "get_genai_client", return_value=None), \
+             mock.patch.object(gemini_utils.time, "sleep"):
+            with self.assertRaises(ValueError):
+                gemini_utils.call_gemini_with_contents("x", "some/model", result_parsing_func=lambda r: r)
+        self.assertEqual(gen.call_count, 1)
 
 
 class RefineReviews(unittest.TestCase):

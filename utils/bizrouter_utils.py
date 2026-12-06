@@ -41,6 +41,11 @@ BIZROUTER_SEARCH_MODEL = os.environ.get(
 # PDF pages are rendered at this DPI and at most this many pages are sent.
 PDF_RENDER_DPI = int(os.environ.get("BIZROUTER_PDF_DPI", "100"))
 PDF_MAX_PAGES = int(os.environ.get("BIZROUTER_PDF_MAX_PAGES", "40"))
+# BizRouter rejects large request bodies with HTTP 413 ("Request body exceeds the permitted
+# size"). A ~8.2 MB request (26 PDF pages at 100 dpi plus the paper source) went through; 32 MB of page-grid PNGs did
+# not. Images in a request are re-encoded as JPEG and scaled down until the whole request fits.
+MAX_REQUEST_MB = float(os.environ.get("BIZROUTER_MAX_REQUEST_MB", "8"))
+MIN_IMAGE_SCALE = 0.4  # below this, page text is no longer legible: fail instead
 
 # LLM_BACKEND selects where non-OpenAI-SDK calls go: "bizrouter" or "google".
 LLM_BACKEND = os.environ.get(
@@ -194,8 +199,60 @@ def contents_to_messages(
         sys_text = "\n\n".join(p["text"] for p in sys_parts if p.get("type") == "text")
         if sys_text:
             messages.append({"role": "system", "content": sys_text})
-    messages.append({"role": "user", "content": content})
+    messages.append({"role": "user", "content": fit_images(content, messages)})
     return messages
+
+
+def _request_bytes(content: List[Dict[str, Any]], other: List[Dict[str, Any]]) -> int:
+    return sum(len(p["image_url"]["url"]) if p.get("type") == "image_url" else len(p.get("text", ""))
+               for p in content) + sum(len(str(m.get("content", ""))) for m in other)
+
+
+def fit_images(content: List[Dict[str, Any]], other_messages=(),
+               max_bytes: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Shrink the images in a message until the request is under MAX_REQUEST_MB.
+
+    Images are re-encoded as JPEG (quality 85), then all scaled by one factor, so pages
+    stay equally legible. Raises ValueError when even MIN_IMAGE_SCALE does not fit, rather
+    than sending a request BizRouter will refuse.
+    """
+    max_bytes = max_bytes or int(MAX_REQUEST_MB * 1e6)
+    images = [i for i, p in enumerate(content) if p.get("type") == "image_url"]
+    if not images or _request_bytes(content, list(other_messages)) <= max_bytes:
+        return content
+
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+
+    decoded = {}
+    for i in images:
+        url = content[i]["image_url"]["url"]
+        data = base64.b64decode(url.split(",", 1)[1])
+        decoded[i] = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+
+    before = _request_bytes(content, list(other_messages))
+    scale = 1.0
+    while True:
+        out = list(content)
+        for i, img in decoded.items():
+            if scale < 1.0:
+                img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            out[i] = _image_part(buf.tobytes(), "image/jpeg")
+        size = _request_bytes(out, list(other_messages))
+        if size <= max_bytes:
+            print(f" >> BizRouter request {before / 1e6:.1f} MB -> {size / 1e6:.1f} MB: "
+                  f"{len(images)} image(s) as JPEG at {scale:.2f}x", flush=True)
+            return out
+        image_bytes = sum(len(out[i]["image_url"]["url"]) for i in images)
+        room = max_bytes - (size - image_bytes)
+        next_scale = scale * 0.95 * (max(room, 1) / image_bytes) ** 0.5
+        if next_scale < MIN_IMAGE_SCALE:
+            raise ValueError(
+                f"Request too large for BizRouter: {size / 1e6:.1f} MB with {len(images)} image(s) "
+                f"at {scale:.2f}x; the limit is {max_bytes / 1e6:.1f} MB (BIZROUTER_MAX_REQUEST_MB). "
+                f"Send fewer images per call.")
+        scale = min(next_scale, scale * 0.95)
 
 
 def _wants_search(tools: Optional[List[Any]]) -> bool:

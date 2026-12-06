@@ -57,6 +57,9 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     # BIZROUTER_SEARCH_MODEL=google/gemini-3.1-pro-preview:search   # model for literature search
     # Notes: PDFs are sent as page images + extracted text (BizRouter does not accept
     # PDF input for Gemini); Google Search grounding is replaced by BizRouter Search.
+    # Requests over BIZROUTER_MAX_REQUEST_MB (default 8) have their images re-encoded as
+    # JPEG and scaled down to fit; BizRouter answers larger bodies with HTTP 413.
+    # BIZROUTER_MAX_REQUEST_MB=8
 
     # if you want to run demo and send emails to yourself at the end, set these 2 fields as well
     SMTP_EMAIL=your_email

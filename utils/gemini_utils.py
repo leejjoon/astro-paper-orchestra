@@ -239,6 +239,7 @@ def call_gemini_with_contents(
                 or "error code: 400" in error_msg.lower()
                 or "error code: 422" in error_msg.lower()
                 or "is not offered by bizrouter" in error_msg.lower()
+                or "request too large for bizrouter" in error_msg.lower()
             ):
                 print("Detected input token count exceed. Not retrying.")
                 raise e
