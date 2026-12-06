@@ -108,6 +108,8 @@ python run_steps.py add-figure --workdir work/paper1 --file fig1.pdf --caption "
 python run_steps.py plotting   --workdir work/paper1   # optional: generated figures
 python run_steps.py write      --workdir work/paper1   # -> latex_writeup/raw_draft_paper.tex/.pdf
 python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/ (built with the input's own .bib, classes, figures)
+#   refine rewrites with reflection_model and reviews with review_model (config.json or --review-model);
+#   set review_model to another model family so the reviewer is not checking its own work
 python run_steps.py status     --workdir work/paper1
 ```
 Each model step writes `<workdir>/logs/<time>_<step>.status.json` with its problems. A sub-step that

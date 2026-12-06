@@ -40,6 +40,7 @@ Input → output for the diff (gate step 3), the deterministic checks that run b
 - **Before running:**
   - `refine` takes the latest round's `final_refined_paper.tex` (or `--from-tex FILE`) and copies class files, `.bib` and `figures/` from that file's own folder, so fixes made in the latest round carry over. Make fixes there, not in `latex_writeup/`: a newer differing file in `latex_writeup/` is only a warning, and the round does not use it. Figure captions live in the `.tex`.
   - One reflection round (`--rounds 1`) per gate.
+  - The reviews should use a different model family from the rewrite: `review_model` in `config.json` or `--review-model`. If they don't, the status file has a `refine: review model` warning.
 - **Input → output:** `refine/round_N/input_paper.tex` → `refine/round_N/final_refined_paper.tex` + `content_refinement_worklog.json`. Before anything else, copy the output to `final_refined_paper.orig_refine.tex` (gate step 2).
 - **Checks:**
   - The formatting review really ran: the status file has no `refine: formatting review` error. If it failed (for example HTTP 413: the page images are shrunk to fit `BIZROUTER_MAX_REQUEST_MB`, 8 MB by default, but the real limit is unconfirmed), no formatting check was made and the PDF needs a look by eye.

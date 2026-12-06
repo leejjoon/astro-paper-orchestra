@@ -107,6 +107,7 @@ class RefineReviews(unittest.TestCase):
         with open(self.agent.guidelines_path, "w") as f:
             f.write("guidelines")
         self.agent.model_name = "some/model"
+        self.agent.review_model_name = "some/model"
 
     def test_failed_formatting_review_is_an_error_not_no_issues(self):
         with mock.patch.object(cra, "pdf_to_grid_images", return_value=[]), \

@@ -69,6 +69,9 @@ DEFAULT_CONFIG = {
     "research_cutoff": None,  # YYYY-MM; set at init
     "writer_model": "google/gemini-3.1-pro-preview",
     "reflection_model": "google/gemini-3.1-pro-preview",
+    # refine's peer and formatting reviews; None = the reflection model, which then
+    # reviews its own revisions. Use another family (e.g. anthropic/claude-opus-5.5).
+    "review_model": None,
     "plotting_model": "google/gemini-3.1-pro-preview",
     "image_model": "google/gemini-3-pro-image",
     "plotting_max_critic_rounds": 3,
@@ -220,7 +223,7 @@ def cmd_init(args):
     cfg["idea_filename"] = args.idea_filename
     cfg["experimental_log_filename"] = args.log_filename
     cfg["research_cutoff"] = args.cutoff or datetime.datetime.now().strftime("%Y-%m")
-    for key in ("writer_model", "reflection_model", "plotting_model", "image_model"):
+    for key in ("writer_model", "reflection_model", "review_model", "plotting_model", "image_model"):
         if getattr(args, key):
             cfg[key] = getattr(args, key)
 
@@ -441,6 +444,14 @@ def cmd_refine(args):
     print(f" >> Refinement round {n}: input {src_tex}")
 
     t0 = time.time()
+    review_model = args.review_model or cfg.get("review_model") or model
+    if review_model == model:
+        from utils import step_problems
+
+        step_problems.warning("refine: review model",
+                              f"the reviews use {model}, the model that rewrites the paper: it is "
+                              f"checking its own work. Set review_model in config.json or pass --review-model.")
+    print(f" >> Rewriting with {model}; reviewing with {review_model}")
     agent = ContentRefinementAgent(
         experimental_log_path=work.log,
         citation_map_path=work.citation_map,
@@ -448,9 +459,11 @@ def cmd_refine(args):
         model_name=model,
         max_reflections=args.rounds,
         work_dir=round_dir,
+        review_model_name=review_model,
     )
     out_pdf = agent.run(texfile_path=input_tex)
-    work.mark(f"refine_round_{n}", model=model, input=src_tex, reflections=args.rounds)
+    work.mark(f"refine_round_{n}", model=model, review_model=review_model, input=src_tex,
+              reflections=args.rounds)
     report(
         t0,
         [
@@ -696,6 +709,7 @@ def cmd_status(args):
     print(f"Work directory: {work.root}")
     print(
         f"Models: writer={cfg['writer_model']} reflection={cfg['reflection_model']} "
+        f"review={cfg.get('review_model') or cfg['reflection_model'] + ' (same as reflection)'} "
         f"plotting={cfg['plotting_model']} image={cfg['image_model']}"
     )
     print(f"Research cutoff: {cfg['research_cutoff']}\n")
@@ -739,6 +753,8 @@ def main():
     sp.add_argument("--cutoff", help="Research cutoff YYYY-MM (default: this month).")
     sp.add_argument("--writer-model", dest="writer_model")
     sp.add_argument("--reflection-model", dest="reflection_model")
+    sp.add_argument("--review-model", dest="review_model",
+                    help="Model for refine's peer and formatting reviews (default: the reflection model).")
     sp.add_argument("--plotting-model", dest="plotting_model")
     sp.add_argument("--image-model", dest="image_model")
     sp.add_argument("--force", action="store_true")
@@ -762,6 +778,7 @@ def main():
     sp = add("refine", cmd_refine, "Review and revise the draft (one new round folder per run).")
     sp.add_argument("--rounds", type=int, default=1, help="Review/revise iterations in this run.")
     sp.add_argument("--from-tex", help="Refine this .tex instead of the latest result.")
+    sp.add_argument("--review-model", help="Model for the reviews in this run (overrides review_model).")
 
     sp = add("factcheck", cmd_factcheck, "List unsupported numbers in a draft.", model=False)
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")

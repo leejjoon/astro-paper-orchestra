@@ -65,12 +65,15 @@ class ContentRefinementAgent:
         model_name: str = "gemini-3.1-pro-preview",
         max_reflections: int = 3,
         work_dir: str = "./paper_workspace",
+        review_model_name: str = None,
     ):
         """
         Agent responsible for refining a paper by dynamically generating reviews
         and addressing feedback in a loop.
         """
         self.model_name = model_name
+        # The peer and formatting reviews; by default the same model that rewrites the paper.
+        self.review_model_name = review_model_name or model_name
         self.max_reflections = max_reflections
         self.system_prompt = content_refinement_agent_system_prompt
         self.work_dir = work_dir
@@ -113,7 +116,7 @@ class ContentRefinementAgent:
 
             review = perform_review_agentreview(
                 text=paper_text,
-                model_name=self.model_name,
+                model_name=self.review_model_name,
             )
 
             if not isinstance(review, dict) or "Overall" not in review:
@@ -191,7 +194,7 @@ Respond in JSON format with the following structure:
             response_dict = call_gemini_with_images(
                 prompt=prompt,
                 images=image_paths,
-                model_name=self.model_name,
+                model_name=self.review_model_name,
             )
 
             formatting_review = response_dict["parsed_response"]
