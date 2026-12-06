@@ -35,6 +35,7 @@ from typing import List, Dict
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
 from utils.gemini_utils import parse_gemini_latex_results
 from utils.llm_backend_utils import call_llm_with_images
+from utils import step_problems
 
 import json
 from typing import List, Dict
@@ -91,7 +92,7 @@ class SectionWritingAgent:
                 doc[0].get_pixmap(dpi=dpi).save(out)
             return out
         except Exception as e:
-            print(f" > Warning: could not render preview of {pdf_path}: {e}")
+            step_problems.warning("write: figure preview", f"{pdf_path} not shown to the writer: {e}")
             return None
 
     def _format_figures_context(self, figures_info: List[Dict]) -> str:
@@ -182,7 +183,8 @@ class SectionWritingAgent:
                             image_paths.append(img_path)
 
         except Exception as e:
-            return f"Error reading input files: {str(e)}"
+            step_problems.error("write: inputs", f"could not read input files: {e}")
+            raise
 
         user_prompt = f"""
 Here are the input materials for the paper.

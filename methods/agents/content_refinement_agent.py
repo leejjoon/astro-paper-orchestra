@@ -26,10 +26,34 @@ from utils.gemini_utils import (
 )
 
 from autoraters.agent_review import perform_review_agentreview
+from utils import step_problems
 
 from methods.prompts.content_refinement_agent import (
     content_refinement_agent_system_prompt,
 )
+
+
+def formatting_has_issues(review: dict) -> bool:
+    """True if a formatting review lists any figure, table or other issue."""
+    fig_tabs = review.get("figure_and_tables", {})
+    if isinstance(fig_tabs, dict):
+        for details in fig_tabs.values():
+            if isinstance(details, dict):
+                issue = details.get("detected_issue", "")
+                if issue and issue.lower() != "none":
+                    return True
+    other = review.get("other_issues", [])
+    if isinstance(other, list):
+        for item in other:
+            if isinstance(item, dict):
+                issue = item.get("detected_issue", "")
+                if issue and issue.lower() != "none":
+                    return True
+            elif isinstance(item, str) and item.lower() != "none":
+                return True
+    elif isinstance(other, str) and other.lower() != "none":
+        return True
+    return False
 
 
 class ContentRefinementAgent:
@@ -78,7 +102,7 @@ class ContentRefinementAgent:
             with open(path, "r", encoding="utf-8") as f:
                 return f.read()
         except FileNotFoundError:
-            print(f" >> Warning: File not found at {path}")
+            step_problems.error("refine: inputs", f"file not found, refined without it: {path}")
             return ""
 
     def _get_peer_review(self, pdf_path: str, iteration_label: str) -> dict:
@@ -92,7 +116,9 @@ class ContentRefinementAgent:
                 model_name=self.model_name,
             )
 
-            score = review.get("Overall", 0)
+            if not isinstance(review, dict) or "Overall" not in review:
+                raise ValueError(f"the review has no Overall score: {str(review)[:200]}")
+            score = review["Overall"]
             print(f" >> [Reviewer] Score for {iteration_label}: {score}/10")
 
             version_name = "v0" if iteration_label == "initial" else iteration_label
@@ -104,9 +130,9 @@ class ContentRefinementAgent:
 
             return review, float(score)
         except Exception as e:
-            print(f" >> [Reviewer] Error generating review: {e}")
             traceback.print_exc()
-            return {"Error": str(e), "Overall": 0}, 0.0
+            step_problems.error(f"refine: peer review of {iteration_label}", e)
+            return None, None
 
     def _get_formatting_review(self, pdf_path: str, iteration_label: str) -> dict:
         """Helper to call VLM for formatting feedback."""
@@ -169,12 +195,17 @@ Respond in JSON format with the following structure:
             )
 
             formatting_review = response_dict["parsed_response"]
+            if not isinstance(formatting_review, dict) or not (
+                "figure_and_tables" in formatting_review or "other_issues" in formatting_review
+            ):
+                raise ValueError(f"the formatting review has neither figure_and_tables nor "
+                                 f"other_issues: {str(formatting_review)[:200]}")
 
             return formatting_review
         except Exception as e:
-            print(f" >> [VLM] Error generating formatting review: {e}")
             traceback.print_exc()
-            return {"Error": str(e)}
+            step_problems.error(f"refine: formatting review ({iteration_label})", e)
+            return None
 
     def _extract_scores(self, review: dict) -> dict:
         """Extracts numerical scores from the review dictionary for comparison."""
@@ -229,7 +260,7 @@ Respond in JSON format with the following structure:
         print(f" >> Initial PDF saved to {initial_pdf_path}")
 
         if not os.path.exists(initial_pdf_path):
-            print(" >> Error: Initial PDF failed to compile. Cannot review.")
+            step_problems.error("refine: compile input", f"{initial_pdf_path} did not compile; nothing was reviewed.")
             return f" >> Error: Initial PDF '{initial_pdf_path}' failed to compile. Cannot review."
 
         v0_screenshots_dir = os.path.join(
@@ -245,8 +276,15 @@ Respond in JSON format with the following structure:
 
         final_valid_pdf_path = initial_pdf_path
 
+        n_reflections = self.max_reflections
+        if current_peer_review is None:
+            # Without a baseline any revision would look like a gain: refine nothing.
+            step_problems.error("refine: content loop",
+                                "baseline review failed; the content refinement loop did not run.")
+            n_reflections = 0
+
         # --- Content Refinement Loop ---
-        for i in range(self.max_reflections):
+        for i in range(n_reflections):
             print(f"\n=== Refinement Iteration {i+1}/{self.max_reflections} ===")
 
             cur_filename = f"refined_paper_v{i+1}"
@@ -306,7 +344,7 @@ INSTRUCTION:
 
                 new_tex = parsed["latex"]
                 if not new_tex:
-                    print(" >> Error: No LaTeX generated.")
+                    step_problems.error(f"refine: iteration {i+1}", "the model returned no LaTeX.")
                     break
 
                 with open(
@@ -320,7 +358,8 @@ INSTRUCTION:
                 compile_latex(self.work_dir, cur_pdf_path, cur_filename)
 
                 if not os.path.exists(cur_pdf_path):
-                    print(" >> Compilation Failed. Retrying with previous version...")
+                    step_problems.error(f"refine: iteration {i+1}",
+                                        f"{cur_filename}.tex did not compile; revision discarded.")
                     continue
 
                 print(f" >> New PDF saved to {cur_pdf_path}")
@@ -332,6 +371,13 @@ INSTRUCTION:
                 pdf_to_grid_images(cur_pdf_path, screenshots_dir)
 
                 new_review, new_score = self._get_peer_review(cur_pdf_path, f"v{i+1}")
+                if new_review is None:
+                    # A failed review is not a score of 0: stop, keep the last reviewed version.
+                    self.worklogs[f"v{i+1}"] = {"round": i + 1, "agent_plan": parsed["json"],
+                                                "outcome": "REVIEW_FAILED"}
+                    with open(worklog_save_path, "w", encoding="utf-8") as f:
+                        json.dump(self.worklogs, f, indent=4)
+                    break
 
                 # --- COMPARISON LOGIC & METRICS EXTRACTION ---
                 old_metrics = self._extract_scores(current_peer_review)
@@ -437,8 +483,8 @@ INSTRUCTION:
                         with open(worklog_save_path, "w", encoding="utf-8") as f:
                             json.dump(self.worklogs, f, indent=4)
             except Exception as e:
-                print(f" >> Error during refinement loop: {e}")
                 traceback.print_exc()
+                step_problems.error(f"refine: iteration {i+1}", e)
                 break
 
         # End of Loop
@@ -464,31 +510,11 @@ INSTRUCTION:
                 final_valid_pdf_path, f"fmt_loop_{fmt_i+1}"
             )
 
-            has_issues = False
+            if formatting_review is None:
+                print(" >> Formatting review FAILED: no formatting check was made.")
+                break
 
-            fig_tabs = formatting_review.get("figure_and_tables", {})
-            if isinstance(fig_tabs, dict):
-                for item, details in fig_tabs.items():
-                    if isinstance(details, dict):
-                        issue = details.get("detected_issue", "")
-                        if issue and issue.lower() != "none":
-                            has_issues = True
-                            break
-
-            if not has_issues:
-                other = formatting_review.get("other_issues", [])
-                if isinstance(other, list):
-                    for item in other:
-                        if isinstance(item, dict):
-                            issue = item.get("detected_issue", "")
-                            if issue and issue.lower() != "none":
-                                has_issues = True
-                                break
-                        elif isinstance(item, str) and item.lower() != "none":
-                            has_issues = True
-                            break
-                elif isinstance(other, str) and other.lower() != "none":
-                    has_issues = True
+            has_issues = formatting_has_issues(formatting_review)
 
             if not has_issues:
                 print(" >> No critical formatting issues found. Breaking loop.")
@@ -556,9 +582,8 @@ block.
                     }
                     self.format_worklogs[f"v{fmt_i+1}"] = log_entry
                 else:
-                    print(
-                        f" >> Formatting iteration {fmt_i+1} failed to compile. Skipping."
-                    )
+                    step_problems.warning(f"refine: formatting iteration {fmt_i+1}",
+                                          "the formatted LaTeX did not compile; kept the previous version.")
                     log_entry = {
                         "outcome": "REJECTED_COMPILE_FAILURE",
                         "formatting_feedback": formatting_review,
@@ -572,8 +597,8 @@ block.
                     json.dump(self.format_worklogs, f, indent=4)
 
             except Exception as e:
-                print(f" >> Error during formatting iteration: {e}")
                 traceback.print_exc()
+                step_problems.error(f"refine: formatting iteration {fmt_i+1}", e)
 
         # Save Final Output
         final_pdf_output_path = os.path.join(self.work_dir, "final_refined_paper.pdf")

@@ -107,6 +107,10 @@ python run_steps.py write      --workdir work/paper1   # -> latex_writeup/raw_dr
 python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/
 python run_steps.py status     --workdir work/paper1
 ```
+Each model step writes `<workdir>/logs/<time>_<step>.status.json` with its problems. A sub-step that
+produced nothing (for example a review that got an HTTP error) is an error: the step exits with code 3
+and prints the errors, even though its output files exist. A fallback (a failed paper lookup) is a warning.
+Tests: `python -m unittest tests.test_fail_loudly` (no network).
 #### Checking the draft against its sources
 ```bash
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text

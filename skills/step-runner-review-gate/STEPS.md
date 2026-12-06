@@ -42,7 +42,7 @@ Input → output for the diff (gate step 3), the deterministic checks that run b
   - One reflection round (`--rounds 1`) per gate.
 - **Input → output:** `refine/round_N/input_paper.tex` → `refine/round_N/final_refined_paper.tex` + `content_refinement_worklog.json`. Before anything else, copy the output to `final_refined_paper.orig_refine.tex` (gate step 2).
 - **Checks:**
-  - The formatting-review sub-step really ran: HTTP 413 in the log followed by "No critical formatting issues found" means it did not.
+  - The formatting review really ran: the status file has no `refine: formatting review` error. Through BizRouter it has failed with HTTP 413 (page images too large); then no formatting check was made, and the PDF needs a look by eye.
   - Every equation added or changed against `CODE` (a prior term or a precision change the code does not have).
   - Added mechanisms and explanations ("because of out-of-memory", "the time includes …") need a source in the log; refine invents them.
   - Write the ledger with a verdict per addition (kept / corrected / reverted) to `refine/round_N/refine_review.md`.

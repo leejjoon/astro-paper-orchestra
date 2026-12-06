@@ -36,6 +36,12 @@ Examples:
     python run_steps.py factcheck --workdir work/paper1
     python run_steps.py status --workdir work/paper1
 
+Every model step (outline, literature, plotting, write, refine, citecheck) writes
+`<workdir>/logs/<time>_<step>.status.json`: status (running, ok, failed, aborted, crashed),
+timings, and the problems met (errors: a sub-step produced nothing, such as a review that got
+an HTTP error; warnings: a fallback was used). A step that recorded any error exits with code 3,
+even though it wrote its output files.
+
 Must-cite references: put `must_cite.txt` (ADS bibcodes, one `bibcode | intro|body | note`
 per line) and/or `must_cite.bib` (raw BibTeX for what ADS lacks) in the materials folder;
 `literature` registers them before searching.
@@ -69,6 +75,10 @@ DEFAULT_CONFIG = {
 }
 
 FIGURE_EXTS = (".pdf", ".png", ".jpg")  # what the section writer understands
+
+MODEL_STEPS = ("outline", "literature", "plotting", "write", "refine", "citecheck")
+EXIT_STEP_ERRORS = 3  # the step finished, but a sub-step failed (see its status file)
+_last_mark = None  # state.json key of the step that last called Work.mark
 
 
 # --------------------------------------------------------------------------- helpers
@@ -114,6 +124,8 @@ class Work:
         return {}
 
     def mark(self, step: str, **info):
+        global _last_mark
+        _last_mark = step
         state = self.load_state()
         state[step] = {"finished": datetime.datetime.now().isoformat(timespec="seconds"), **info}
         with open(self.state_path, "w") as f:
@@ -181,10 +193,15 @@ def compile_tex(tex_path: str) -> str:
 
 
 def report(t0: float, outputs):
+    from utils import step_problems
+
     print(f"\n>> Done in {time.time() - t0:.0f}s. Review these files:")
     for p in outputs:
         flag = "" if osp.exists(p) else "   (missing!)"
         print(f"   {p}{flag}")
+    for p in outputs:
+        if not osp.exists(p):
+            step_problems.error("outputs", f"expected output not written: {p}")
 
 
 # --------------------------------------------------------------------------- steps
@@ -546,6 +563,13 @@ def cmd_citecheck(args):
     rows = citecheck.run(tex, bib, corpus_root, model, cache, llm, mode=args.mode, keys=args.keys,
                          extra_claims=extra, use_cache=not args.fresh, stats=stats,
                          author_checked=_author_checked(work))
+    unread = [r for r in rows if r.get("verdict") == "model_gave_no_verdict"]
+    if unread:
+        from utils import step_problems
+        keys = sorted({r.get("key", "?") for r in unread})
+        step_problems.error("citecheck: full read",
+                            f"{len(unread)} citation(s) got no verdict from the model "
+                            f"(keys: {', '.join(keys[:10])}); rerun them with --keys")
     fixes = None
     if args.propose_fixes:
         def recheck(new_tex, probe):
@@ -618,12 +642,17 @@ def cmd_status(args):
         f"plotting={cfg['plotting_model']} image={cfg['image_model']}"
     )
     print(f"Research cutoff: {cfg['research_cutoff']}\n")
+    def problems(s):
+        if not s or not (s.get("errors") or s.get("warnings")):
+            return ""
+        return f"   ({s.get('errors', 0)} errors, {s.get('warnings', 0)} warnings: {s.get('status_file', '')})"
+
     for step in ("init", "outline", "literature", "plotting", "write"):
         s = state.get(step)
-        print(f"  {'[x]' if s else '[ ]'} {step:11s} {s['finished'] if s else ''}")
+        print(f"  {'[x]' if s else '[ ]'} {step:11s} {s['finished'] if s else ''}{problems(s)}")
     for r in work.refine_rounds():
         s = state.get(f"refine_{r}", {})
-        print(f"  [x] refine {r:6s} {s.get('finished', '')}")
+        print(f"  [x] refine {r:6s} {s.get('finished', '')}{problems(s)}")
     figs = load_figures_info(work)
     print(f"\nRegistered figures ({len(figs)}):")
     for f in figs:
@@ -708,7 +737,68 @@ def main():
     add("status", cmd_status, "Show progress.", model=False)
 
     args = p.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # progress reaches a redirected log as it happens
+    if args.step in MODEL_STEPS:
+        sys.exit(run_with_status(args))
     args.func(args)
+
+
+def run_with_status(args) -> int:
+    """Run a model step and write its status file; return the exit code."""
+    from utils import step_problems
+
+    work = Work(args.workdir)
+    work.load_config()  # a mistyped --workdir stops here, before logs/ is created
+    logs = osp.join(work.root, "logs")
+    os.makedirs(logs, exist_ok=True)
+    started = datetime.datetime.now()
+    status_path = osp.join(logs, f"{started.strftime('%Y%m%d_%H%M%S')}_{args.step}.status.json")
+    status = {"step": args.step, "argv": sys.argv[1:], "started": started.isoformat(timespec="seconds"),
+              "status": "running"}
+
+    def write_status():
+        with open(status_path, "w") as f:
+            json.dump(status, f, indent=2)
+
+    write_status()
+    outcome, detail = "crashed", None
+    try:
+        args.func(args)
+        outcome = "ok"
+    except SystemExit as e:  # require() and other deliberate stops
+        outcome = "ok" if e.code in (None, 0) else "aborted"
+        detail = None if outcome == "ok" else str(e.code)
+        raise
+    except BaseException as e:
+        detail = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        errors, warnings = step_problems.count("error"), step_problems.count("warning")
+        if outcome == "ok" and errors:
+            outcome = "failed"
+        finished = datetime.datetime.now()
+        status.update({"finished": finished.isoformat(timespec="seconds"),
+                       "seconds": round((finished - started).total_seconds()),
+                       "status": outcome, "detail": detail, "errors": errors, "warnings": warnings,
+                       "problems": step_problems.grouped()})
+        write_status()
+        if _last_mark:
+            state = work.load_state()
+            if _last_mark in state:
+                state[_last_mark].update(errors=errors, warnings=warnings,
+                                         status_file=osp.relpath(status_path, work.root))
+                with open(work.state_path, "w") as f:
+                    json.dump(state, f, indent=2)
+        rel = osp.relpath(status_path, work.root)
+        if outcome == "ok":
+            print(f"\n>> {args.step}: ok ({warnings} warnings). Status: {rel}")
+        else:
+            print(f"\n{'=' * 70}\n{args.step.upper()} {outcome.upper()}: {errors} error(s), "
+                  f"{warnings} warning(s){'; ' + detail if detail else ''}")
+            for g in step_problems.grouped():
+                print(f"  [{g['level']}] {g['where']} (x{g['count']}): {g['examples'][0][:150]}")
+            print(f"Status: {rel}\n{'=' * 70}")
+    return EXIT_STEP_ERRORS if errors else 0
 
 
 if __name__ == "__main__":

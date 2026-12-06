@@ -19,6 +19,8 @@ import datetime
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict
+
+from utils import step_problems
 from pydantic import BaseModel
 from google.genai import types  # type: ignore
 
@@ -207,7 +209,7 @@ class HybridLiteratureAgent:
             for bib, where, note in seeds:
                 d = found.get(bib)
                 if not d:
-                    self._safe_print(f"   ⚠️ must-cite bibcode not found on ADS: {bib}")
+                    step_problems.error("literature: must-cite", f"bibcode not found on ADS: {bib}")
                     continue
                 paper = PaperData(
                     citation_key=self._generate_key(d.get("authors", []), d.get("year"), d["title"]),
@@ -289,9 +291,8 @@ class HybridLiteratureAgent:
                                 {"cand": cand_item, "task": task}
                             )
                 except Exception as exc:
-                    self._safe_print(
-                        f"      ❌ Google Search failed for '{task['focus'][:20]}...': {exc}"
-                    )
+                    step_problems.warning("literature: search",
+                                          f"search failed for '{task['focus'][:40]}': {exc}")
 
         self._safe_print(
             f"   📊 Phase 1b: {LIT_SEARCH_BACKEND.upper()} Enrichment (Rate-limited, sequential)..."
@@ -410,6 +411,7 @@ class HybridLiteratureAgent:
             )
 
         retry_count = 0
+        last_error = None
         while retry_count < 3:
             try:
                 candidates = self._discover_candidates(task, outline, cutoff_date)
@@ -418,6 +420,10 @@ class HybridLiteratureAgent:
                 retry_count += 1
             except Exception as e:
                 retry_count += 1
+                last_error = e
+        if last_error is not None:
+            step_problems.warning("literature: search",
+                                  f"search for '{task['focus'][:40]}' failed 3 times: {last_error}")
         return []
 
     def _enrich_and_register_paper(self, cand, task, registry, cutoff_date):
@@ -478,7 +484,7 @@ class HybridLiteratureAgent:
                             f"      -> 📚 Added enriched paper: {full_obj.title}"
                         )
         except Exception as e:
-            pass
+            step_problems.warning("literature: paper lookup", f"'{str(cand_title)[:60]}': {e}")
 
     def _is_paper_allowed(self, s2_data: Dict, cutoff_date_str: str) -> bool:
         if not cutoff_date_str:
@@ -653,7 +659,8 @@ class HybridLiteratureAgent:
             try:
                 ads_entries = ads_export_bibtex([p.bibcode for p in papers if p.bibcode])
             except Exception as e:
-                self._safe_print(f"   ⚠️ ADS BibTeX export failed, using generated entries: {e}")
+                step_problems.warning("literature: ADS BibTeX export",
+                                      f"failed, generated entries used instead: {e}")
 
         for p in papers:
             if p.raw_bibtex:

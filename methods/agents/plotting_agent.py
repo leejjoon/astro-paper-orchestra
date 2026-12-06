@@ -17,6 +17,8 @@ import json
 import base64
 import concurrent.futures
 
+from utils import step_problems
+
 from utils.common_utils import load_md_file
 from utils.paper_banana_utils import (
     retrieve_few_shot_examples,
@@ -163,9 +165,8 @@ def process_single_figure(
             if new_img:
                 current_img = new_img
         except Exception as e:
-            print(
-                f"[ERROR in {fig_plan.get('figure_id', 'Unknown')} Critic Round {round_idx + 1}]: {e}"
-            )
+            step_problems.warning(f"plotting: {fig_plan.get('figure_id', 'Unknown')}",
+                                  f"critic round {round_idx + 1} failed, previous image kept: {e}")
             break
 
     print(f"[{fig_plan.get('figure_id', 'Unknown')}] Generating caption...")
@@ -244,8 +245,8 @@ class PlottingAgent:
                     plan = futures[future]
                     import traceback
 
-                    print(f"[ERROR] Failed processing {plan.get('figure_id')}: {e}")
                     traceback.print_exc()
+                    step_problems.error(f"plotting: {plan.get('figure_id')}", f"figure not generated: {e}")
 
         if output_filepath:
             output_dir = os.path.dirname(output_filepath)
@@ -263,7 +264,7 @@ class PlottingAgent:
                         print(f"Saved {img_path}")
                         res["image_path"] = f"figures/{fig_id_clean}.jpg"
                     except Exception as e:
-                        print(f"Failed to save image {fig_id_clean}: {e}")
+                        step_problems.error(f"plotting: {fig_id_clean}", f"image not saved: {e}")
 
                 if "base64_img" in res:
                     del res["base64_img"]

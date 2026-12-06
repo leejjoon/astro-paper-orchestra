@@ -20,6 +20,8 @@ from typing import List, Dict, Optional
 from thefuzz import fuzz  # type: ignore
 import datetime
 
+from utils import step_problems
+
 from dotenv import load_dotenv  # type: ignore
 
 cur_dir = os.path.dirname(os.path.realpath(__file__))
@@ -132,13 +134,14 @@ def s2_title_search(
             timeout=5,
         )
         if rsp.status_code != 200:
+            step_problems.warning("lookup: Semantic Scholar", f"HTTP {rsp.status_code} for '{title_query[:60]}'")
             return None
         results = rsp.json().get("data", [])
         if not results:
             return None
         return _pick_best_match(results, title_query, year_hint, cutoff_date)
     except Exception as e:
-        print(f"      ⚠️ S2 Error for '{title_query}': {e}")
+        step_problems.warning("lookup: Semantic Scholar", f"'{title_query[:60]}': {e}")
         return None
 
 
@@ -206,7 +209,7 @@ def _ads_query(q: str, rows: int = 5) -> List[Dict]:
         timeout=10,
     )
     if rsp.status_code != 200:
-        print(f"      ⚠️ ADS HTTP {rsp.status_code} for q={q!r}: {rsp.text[:200]}")
+        step_problems.warning("lookup: ADS", f"HTTP {rsp.status_code} for q={q!r}: {rsp.text[:200]}")
         return []
     return rsp.json().get("response", {}).get("docs", [])
 
@@ -236,7 +239,7 @@ def ads_title_search(
                 return best
         return None
     except Exception as e:
-        print(f"      ⚠️ ADS Error for '{title_query}': {e}")
+        step_problems.warning("lookup: ADS", f"'{title_query[:60]}': {e}")
         return None
 
 

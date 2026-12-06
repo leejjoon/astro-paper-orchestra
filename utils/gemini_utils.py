@@ -159,6 +159,17 @@ def parse_gemini_json_latex_response(response_text: str) -> Dict[str, Any]:
     return json.dumps(result)
 
 
+def http_status(e: Exception):
+    """The HTTP status of an API error (openai/BizRouter: status_code; google-genai: code), or None."""
+    for attr in ("status_code", "code"):
+        v = getattr(e, attr, None)
+        if isinstance(v, int) and 100 <= v < 600:
+            return v
+    rsp = getattr(e, "response", None)
+    v = getattr(rsp, "status_code", None)
+    return v if isinstance(v, int) else None
+
+
 def call_gemini_with_contents(
     contents: types.Content,
     model_name: str,
@@ -214,6 +225,11 @@ def call_gemini_with_contents(
             print(
                 f"Warning: Gemini API call failed on attempt {attempt + 1} of {max_retries}. Error: {error_msg}",
             )
+
+            status = http_status(e)
+            if status is not None and 400 <= status < 500 and status not in (408, 429):
+                print(f"HTTP {status} is a client error; retrying would fail the same way. Not retrying.")
+                raise e
 
             if (
                 "maximum number of tokens allowed" in error_msg.lower()
