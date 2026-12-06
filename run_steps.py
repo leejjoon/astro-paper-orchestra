@@ -52,6 +52,7 @@ Models are stored in <workdir>/config.json (set them at `init`, edit the file, o
 
 import argparse
 import datetime
+import filecmp
 import json
 import os
 import os.path as osp
@@ -433,8 +434,7 @@ def cmd_refine(args):
 
     n = int(rounds[-1].split("_")[1]) + 1 if rounds else 1
     round_dir = osp.join(work.refine_dir, f"round_{n}")
-    # Start from the LaTeX folder (class files, figures, bib) plus the input .tex.
-    shutil.copytree(work.latex, round_dir)
+    copy_build_files(work, osp.dirname(src_tex), round_dir)
     input_tex = osp.join(round_dir, "input_paper.tex")
     shutil.copy(src_tex, input_tex)
     print(f" >> Refinement round {n}: input {src_tex}")
@@ -463,6 +463,62 @@ def cmd_refine(args):
         "\nThe worklog has reviewer scores and what changed. To refine a hand-edited "
         "version next, pass --from-tex <file>."
     )
+
+
+BUILD_EXTS = (".cls", ".sty", ".bst", ".bib", ".clo", ".bbx", ".cbx")
+
+
+def _is_build_file(name: str) -> bool:
+    # revtex-style classes write <job>Notes.bib on every build; it is output, not input.
+    return name.endswith(BUILD_EXTS) and not name.endswith("Notes.bib")
+
+
+def copy_build_files(work: Work, base: str, round_dir: str) -> dict:
+    """Give a new refine round what its input .tex needs to build: class, style, .bst and
+    .bib files and figures/, taken from the input's own folder (the previous round, or the
+    folder of --from-tex), so fixes made there carry over. Anything that folder lacks comes
+    from latex_writeup/, with a warning. Reports, .aux files and drafts are not copied.
+    Returns {name: source folder}."""
+    from utils import step_problems
+
+    os.makedirs(round_dir)
+    sources = {}
+    for d in dict.fromkeys([osp.abspath(base), osp.abspath(work.latex)]):
+        for name in sorted(os.listdir(d)):
+            src = osp.join(d, name)
+            if name in sources:
+                continue
+            if name == "figures" and osp.isdir(src):
+                shutil.copytree(src, osp.join(round_dir, name))
+            elif osp.isfile(src) and _is_build_file(name):
+                shutil.copy2(src, osp.join(round_dir, name))
+            else:
+                continue
+            sources[name] = d
+            if d != osp.abspath(base):
+                step_problems.warning("refine: build files",
+                                      f"{name} is not in {base}; copied from latex_writeup/")
+
+    # A file fixed in latex_writeup/ after the base got its copy is probably a fix in the
+    # wrong place: the round uses the base's version, so say so.
+    if osp.abspath(base) != osp.abspath(work.latex):
+        for name, d in sources.items():
+            if d != osp.abspath(base):
+                continue
+            pairs = [(name, osp.join(base, name), osp.join(work.latex, name))]
+            if name == "figures":
+                pairs = [(f"figures/{f}", osp.join(base, "figures", f), osp.join(work.latex, "figures", f))
+                         for f in os.listdir(osp.join(base, "figures"))]
+            for label, ours, theirs in pairs:
+                if (osp.isfile(theirs) and osp.getmtime(theirs) > osp.getmtime(ours)
+                        and not filecmp.cmp(ours, theirs, shallow=False)):
+                    step_problems.warning(
+                        "refine: build files",
+                        f"latex_writeup/{label} is newer than the copy in {osp.basename(base)}/ and "
+                        f"differs; the round uses {osp.basename(base)}/{label}")
+    print(f" >> Build files for {osp.basename(round_dir)}: "
+          + ", ".join(f"{k} ({osp.relpath(v, work.root)})" for k, v in sources.items()))
+    return sources
 
 
 def latest_tex(work: Work) -> str:

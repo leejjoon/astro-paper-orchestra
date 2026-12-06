@@ -38,7 +38,7 @@ Input → output for the diff (gate step 3), the deterministic checks that run b
 ## refine
 
 - **Before running:**
-  - `refine` takes the latest round's `final_refined_paper.tex` (or `--from-tex FILE`), but copies class files, **bibliography and figures from `latex_writeup/`**. Sync every fix made in the latest round's `references.bib`, figures and captions back to `latex_writeup/` first, or the new round loses them.
+  - `refine` takes the latest round's `final_refined_paper.tex` (or `--from-tex FILE`) and copies class files, `.bib` and `figures/` from that file's own folder, so fixes made in the latest round carry over. Make fixes there, not in `latex_writeup/`: a newer differing file in `latex_writeup/` is only a warning, and the round does not use it. Figure captions live in the `.tex`.
   - One reflection round (`--rounds 1`) per gate.
 - **Input → output:** `refine/round_N/input_paper.tex` → `refine/round_N/final_refined_paper.tex` + `content_refinement_worklog.json`. Before anything else, copy the output to `final_refined_paper.orig_refine.tex` (gate step 2).
 - **Checks:**

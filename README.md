@@ -107,7 +107,7 @@ python run_steps.py literature --workdir work/paper1   # -> references.bib, Intr
 python run_steps.py add-figure --workdir work/paper1 --file fig1.pdf --caption "..."   # your own figures
 python run_steps.py plotting   --workdir work/paper1   # optional: generated figures
 python run_steps.py write      --workdir work/paper1   # -> latex_writeup/raw_draft_paper.tex/.pdf
-python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/
+python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/ (built with the input's own .bib, classes, figures)
 python run_steps.py status     --workdir work/paper1
 ```
 Each model step writes `<workdir>/logs/<time>_<step>.status.json` with its problems. A sub-step that
