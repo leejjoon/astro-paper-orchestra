@@ -6,7 +6,7 @@ Input → output for the diff (gate step 3), the deterministic checks that run b
 
 - **Input → output:** `raw_materials/` + `latex_writeup/template_skeleton.tex` → `outline.json`. There is no prior output to diff; review the whole file against the materials.
 - **Checks:**
-  - `plotting_plan` names figures the authors already registered (`latex_writeup/figures/info.json`, `source: "user"`). Empty it, or reduce it to figures nobody has made: the outline does not know about user figures.
+  - Register the authors' figures (`add-figure`) before `outline`: the outline is told about them and asked to plan none of them again and to place each one in `section_plan`. The status file warns about any planned figure (`outline: plotting_plan`) and any user figure not placed (`outline: section_plan`); check each, since a planned figure may still be a redraw under another name.
   - `intro_related_work_plan`: subsections that would become a separate Related Work section the paper does not want.
   - Every number in `section_plan` summaries (speedups, agreement percentages, ranges) against the log. Ranges must be the exact ones, not "e.g.".
   - Descriptions of the method's relation to other codes ("builds upon", "ports") against `idea.md`.

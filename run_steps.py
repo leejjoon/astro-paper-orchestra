@@ -265,6 +265,7 @@ def cmd_outline(args):
         latex_template_file=work.template_skeleton,
         conference_guidelines_file=work.guidelines,
         output_filepath=work.outline,
+        figures_info_file=work.figures_info,
     )
     work.mark("outline", model=model)
     report(t0, [work.outline])

@@ -23,7 +23,7 @@ This file is the local copy of the Claude Doc https://claude.ai/artifact/DUNwrU3
 
 The retrospective's sections 10–12 are the work queue. Two tracks:
 
-1. **Improve the tool** (Recommendations below): #2 and the refine-round part of #3 are done. Next: #4 (the outline knows about user figures, small), then #1 (passages instead of abstracts for the writer, the largest).
+1. **Improve the tool** (Recommendations below): #2, #4 and the refine-round part of #3 are done. Next: #1 (passages instead of abstracts for the writer, the largest).
 2. **Package the procedures as agent skills** (Skill candidates below): S3 `step-runner-review-gate` is built (`skills/step-runner-review-gate/`, symlinked into `~/.claude/skills`); use it for every pipeline step.
 
 The web front end (section 12 below) is a later step and builds on both.
@@ -171,14 +171,14 @@ Other pitfalls:
 
 ## Recommendations for the tool
 
-Three of the eleven are done (#2, #9, #11) and #3 is partly done; the rest are open, in rough priority order.
+Four of the eleven are done (#2, #4, #9, #11) and #3 is partly done; the rest are open, in rough priority order.
 
 | # | Recommendation | Why | Status |
 | --- | --- | --- | --- |
 | 1 | **Feed the writer passages, not abstracts:** before `write`, search the corpus for each planned claim and pass the relevant passages | Prevents unsupported claims instead of catching them afterwards | Not started |
 | 2 | **Fail loudly:** an HTTP error in a sub-step is a failure, not "no issues found"; write progress to a file | Refine's 413s passed silently; logs were buffered | Done (`79cc0b3`): sub-step failures are errors, steps exit 3 and write `logs/<time>_<step>.status.json`; output is line-buffered. The 413 itself is fixed (`a777beb`): BizRouter requests are kept under 8 MB by shrinking images |
 | 3 | **One source of truth per artifact:** reference materials, figures, captions and bibliography from one place; at least, copy each new round from the previous round | Every fix had to be made in up to four places | Partly done (`c816f18`): a new refine round builds from the previous round's `.bib`, classes and figures. Figures and captions are still copied into `raw_materials/` and `latex_writeup/` |
-| 4 | **Outline knows about user figures** | It planned to redraw all 14 | Not started |
+| 4 | **Outline knows about user figures** | It planned to redraw all 14 | Done: the outline gets the registered user figures and must place each in `section_plan` without replanning it; a warning lists any planned figure or unplaced user figure. A live run on Paper I's materials planned 0 figures and placed all 14 |
 | 5 | **Refine guard:** diff against input, list each added sentence with numbers, citations or claims; auto-run factcheck and citecheck on changes | Refine added \~10 unsupported claims | Not started |
 | 6 | **A different model reviews** than the one that wrote | "So the reviewer isn't checking its own work" | Not started |
 | 7 | **Missing-citation check:** sentences naming a dataset, model or code (AFGL, ERA5, HITRAN) without a citation | citecheck only sees citations that exist | Not started |
