@@ -50,6 +50,19 @@ class Retries(unittest.TestCase):
         self.assertEqual(self.call(HTTPError(429)), 5)
         self.assertEqual(self.call(HTTPError(503)), 5)
 
+    def test_content_filter_is_a_refusal_not_retried(self):
+        choice = mock.Mock(finish_reason="content_filter", message=mock.Mock(content=""))
+        client = mock.Mock()
+        client.chat.completions.create.return_value = mock.Mock(choices=[choice])
+        with mock.patch.object(bizrouter_utils, "USE_BIZROUTER", True), \
+             mock.patch.object(bizrouter_utils, "get_bizrouter_client", return_value=client), \
+             mock.patch.object(bizrouter_utils, "resolve_model_name", side_effect=lambda m: m), \
+             mock.patch.object(gemini_utils, "get_genai_client", return_value=None), \
+             mock.patch.object(gemini_utils.time, "sleep"):
+            with self.assertRaisesRegex(ValueError, "content filter"):
+                gemini_utils.call_gemini_with_contents("x", "anthropic/model", result_parsing_func=lambda r: r)
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+
     def test_status_from_genai_code(self):
         e = Exception("boom")
         e.code = 404

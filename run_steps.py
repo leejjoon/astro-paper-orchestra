@@ -70,7 +70,8 @@ DEFAULT_CONFIG = {
     "writer_model": "google/gemini-3.1-pro-preview",
     "reflection_model": "google/gemini-3.1-pro-preview",
     # refine's peer and formatting reviews; None = the reflection model, which then
-    # reviews its own revisions. Use another family (e.g. anthropic/claude-opus-5.5).
+    # reviews its own revisions. Use another family (e.g. openai/gpt-5.5; Anthropic models
+    # refused a whole paper through BizRouter with finish_reason=content_filter).
     "review_model": None,
     "plotting_model": "google/gemini-3.1-pro-preview",
     "image_model": "google/gemini-3-pro-image",

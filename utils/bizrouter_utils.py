@@ -291,7 +291,13 @@ def generate_text(contents: Any, model_name: str, generation_configs: Optional[D
         messages=contents_to_messages(contents, system_instruction),
         **kwargs,
     )
-    text = response.choices[0].message.content
+    choice = response.choices[0]
+    if choice.finish_reason == "content_filter":
+        # The provider refused the input before writing anything (seen with Anthropic models on
+        # a whole paper); the same request is refused again, so this is not retried.
+        raise ValueError(f"Refused by the provider's content filter (model={model}, "
+                         f"finish_reason=content_filter); use another model for this call")
+    text = choice.message.content
     if isinstance(text, list):  # multimodal content array
         text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
     if not text:

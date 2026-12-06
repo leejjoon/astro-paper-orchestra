@@ -23,7 +23,7 @@ This file is the local copy of the Claude Doc https://claude.ai/artifact/DUNwrU3
 
 The retrospective's sections 10–12 are the work queue. Two tracks:
 
-1. **Improve the tool** (Recommendations below): #2, #4 and the refine-round part of #3 are done. Next: #1 (passages instead of abstracts for the writer, the largest).
+1. **Improve the tool** (Recommendations below): #2, #4, #6 and the refine-round part of #3 are done. Next: #1 (passages instead of abstracts for the writer, the largest).
 2. **Package the procedures as agent skills** (Skill candidates below): S3 `step-runner-review-gate` is built (`skills/step-runner-review-gate/`, symlinked into `~/.claude/skills`); use it for every pipeline step.
 
 The web front end (section 12 below) is a later step and builds on both.
@@ -171,7 +171,7 @@ Other pitfalls:
 
 ## Recommendations for the tool
 
-Four of the eleven are done (#2, #4, #9, #11) and #3 is partly done; the rest are open, in rough priority order.
+Five of the eleven are done (#2, #4, #6, #9, #11) and #3 is partly done; the rest are open, in rough priority order.
 
 | # | Recommendation | Why | Status |
 | --- | --- | --- | --- |
@@ -180,7 +180,7 @@ Four of the eleven are done (#2, #4, #9, #11) and #3 is partly done; the rest ar
 | 3 | **One source of truth per artifact:** reference materials, figures, captions and bibliography from one place; at least, copy each new round from the previous round | Every fix had to be made in up to four places | Partly done (`c816f18`): a new refine round builds from the previous round's `.bib`, classes and figures. Figures and captions are still copied into `raw_materials/` and `latex_writeup/` |
 | 4 | **Outline knows about user figures** | It planned to redraw all 14 | Done: the outline gets the registered user figures and must place each in `section_plan` without replanning it; a warning lists any planned figure or unplaced user figure. A live run on Paper I's materials planned 0 figures and placed all 14 |
 | 5 | **Refine guard:** diff against input, list each added sentence with numbers, citations or claims; auto-run factcheck and citecheck on changes | Refine added \~10 unsupported claims | Not started |
-| 6 | **A different model reviews** than the one that wrote | "So the reviewer isn't checking its own work" | Done in code: refine's peer and formatting reviews use `review_model` (`config.json` or `--review-model`), warning when it equals the reflection model. Not yet run live; `work/paper1/config.json` has no `review_model` yet |
+| 6 | **A different model reviews** than the one that wrote | "So the reviewer isn't checking its own work" | Done: refine's peer and formatting reviews use `review_model` (`config.json` or `--review-model`), warning when it equals the reflection model. `work/paper1/config.json` sets `openai/gpt-5.5`; a live peer and formatting review with it worked. `anthropic/claude-opus-5.5` refuses the whole paper (`finish_reason: content_filter`), now a clear, non-retried error |
 | 7 | **Missing-citation check:** sentences naming a dataset, model or code (AFGL, ERA5, HITRAN) without a citation | citecheck only sees citations that exist | Not started |
 | 8 | **Corpus safety net:** backup outside the project, never delete, record Datalab cost per paper | The deletion cost hours and money | In progress |
 | 9 | **Fix the OJAp guidelines** (`tabular`, not `deluxetable`) and clear the page before the bibliography | `deluxetable` draws rules through rows under `openjournal.cls` | Done |
