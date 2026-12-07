@@ -231,3 +231,50 @@ noise.
    Decided: keep them in the writer's library, marked "no full text, don't cite for content".
 3. Stage A first, with a `write` rerun to measure it, then stage B.
 4. Stage B budget accepted (about 58–85 full-read calls on the citecheck model).
+
+## Stage A trial results (2026-12-07)
+
+Setup (in `~/work/tellurix_paper1_trial/`, outside both repos; `work/paper1` untouched):
+- Four `write` runs from the `3ba092c` workdir (`git archive`), Gemini 4 Neon at temperature 0.7.
+  - Control (`ctrl1`, `ctrl2`): frozen outline, writer prompt without the new rule (a fork worktree
+    with `methods/prompts/section_writing_agent.py` from `0f7894d`; the only difference is the rule).
+  - Stage A (`a1`, `a2`): the rule, plus 32 more `citation_candidates`. The real fix can't be replayed
+    (the searches' paper lists were not saved), so these were rebuilt offline: each `citation_hint` of the
+    `3ba092c` outline matched by its text to a key of the frozen library, plus the intro must-cites
+    (`fixed_candidates.json`). A lower bound on the fix.
+- Full citecheck of each draft: Gemini 4 Neon, `--mode full`, `--no-publish`, its own cache, and a copy of
+  the corpus (77 of 85 papers with full text), so no summary was written to the live corpus.
+  About 54 full reads per draft.
+- Scored: citations outside the Introduction (the Introduction is template text, the same in all drafts).
+
+`flag_numbers` (no model calls) did not separate the arms: 24 of 60 and 25 of 82 body citations flagged
+in the controls, 23 of 61 and 29 of 71 with Stage A. It flags this work's own results next to a citation
+just as often as misattributed ones.
+
+Full citecheck, body citations, bad = not supported, partly supported or quote not found. Each row was
+read and classed. The Baker "1.94% to 1.55%" row recurs in every draft with the 0.35% explanation
+(the row-75 misjudgment) and is left out.
+
+| Draft | Body | Bad | Own number / version | Overreach | Unclear |
+|---|---|---|---|---|---|
+| ctrl1 | 60 | 9 | 6 (Clough AER 3.9, Clough LBLRTM 12.17, Mlawer 2023 MT_CKD 4.3, Baker 0.35%, Yuk R≈45,000, Gordon 2011 0.969) | 3 (Clough plane-parallel, Hersbach trace gases, Ting 2026 gradients) | 0 |
+| ctrl2 | 82 | 10 | 5 (Hinkle 0.91–5.36 µm and 598 page-epochs, Clough AER 3.9, Baker 0.35%, Yuk FWHM 6.7 km/s, Wallace 1996 1983-06-26 files) | 5 (Clough Beer–Lambert, Clough 25 cm⁻¹ cutoff, Ting 2026, Gordon 2011 "laboratory", Kurucz 2006 "publicly available") | 0 |
+| a1 | 61 | 6 | 2 (Baker 0.35%, Reiners MOPD 204.5 cm) | 3 (Clough Beer–Lambert, Hersbach, Ting 2026) | 1 (Baker, quote not found) |
+| a2 | 71 | 5 | 2 (Baker 0.35%, Sawczynec FWHM 6.7 km/s) | 2 (Clough plane-parallel, Hersbach) | 1 (Kawahara 2022 kernel timing, quote not found) |
+
+Reading:
+- **Own number / version: 6 and 5 in the controls, 2 and 2 with Stage A.** The version rows (AER 3.9,
+  LBLRTM 12.17, MT_CKD 4.3 cited to papers that document older versions) are gone in both Stage A drafts:
+  the drafts still name the versions, but no longer attach them to the citation. Two drafts per arm, so this
+  is a direction, not a measurement.
+- **Overreach: 3 and 5 against 3 and 2.** No clear change. Expected: stage A does not target it; the same
+  papers recur (Clough 2005 for plane-parallel / Beer–Lambert physics, Hersbach for trace gases,
+  Ting 2026 for full gradients). This is stage B's target.
+- **Baker 0.35% survives the rule in all four drafts because the materials state it.** At `3ba092c`,
+  `experimental_log.md` and `facts_5.4_5.5.md` say "Baker et al. quote their own error as 0.35%". The
+  current `experimental_log.md` says it is the median of Baker's published per-pixel uncertainty, but
+  `materials/paper1/facts_5.4_5.5.md` line 39 still has the old wording. No writer rule can catch an
+  error in the materials.
+- Yuk R≈45,000 (ctrl1) and the IGRINS FWHM rows: the number is right for IGRINS but is placed on a
+  citation (Yuk 2010, a design paper) that gives another value. Stage A drafts did this once (a2,
+  moved to Sawczynec, whose paper gives R but not the FWHM).
