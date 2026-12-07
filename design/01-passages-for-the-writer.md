@@ -278,3 +278,121 @@ Reading:
 - Yuk R≈45,000 (ctrl1) and the IGRINS FWHM rows: the number is right for IGRINS but is placed on a
   citation (Yuk 2010, a design paper) that gives another value. Stage A drafts did this once (a2,
   moved to Sawczynec, whose paper gives R but not the FWHM).
+
+## Stage B trial results (2026-12-07)
+
+Setup: two more drafts (`ab1`, `ab2`) from the Stage A workdir (rule plus fixed candidates), written with
+`--paper-notes` against the trial corpus. Claim-free summaries (`run_steps.py summaries`, Gemini 4 Neon) were
+made for the 74 library papers with full text; they live only in the trial corpus. The writer got notes
+for 24 body papers, "Full text: NOT AVAILABLE" for 9 and the abstract alone for 50. The library part of the
+prompt grew from 117k to 446k characters; a noted entry runs 12k to 26k characters. Citecheck and scoring
+as for Stage A.
+
+| Draft | Body | Bad | Own number / version | Overreach | Unclear |
+|---|---|---|---|---|---|
+| ab1 | 52 | 6 | 1 (Gordon 2011 "lab 0.969", as in ctrl1) | 3 (Clough plane-parallel\*, Hersbach composition, Baker "no solar model") | 2 (Mlawer 2023 "Voigt" / "hundreds of cm⁻¹"; Reiners MOPD 204.5 cm, see below) |
+| ab2 | 89 | 7 | 2 (Clough LBLRTM 12.17\*, Wallace 2011 "files 2 and 3") | 3 (Clough Beer–Lambert\*, Hersbach mixing ratios, Wallace 2011 "co-added") | 2 (Gordon 2022 as the source of the line-shape formalism; Park 2014 quote not found, but the reason reads as support) |
+
+\* Clough 2005 got no notes (see below), so these rows don't test Stage B.
+
+ab1 still says Baker "quote 0.35%" (from the materials), but citecheck classed that row `names_only` this
+time, so it is not in the table. ab2 does not state it.
+
+Correction to Stage A: Reiners MOPD 204.5 cm equals 0.9 / 0.0044 cm⁻¹, Reiners' stated NIR resolution under
+the Bruker convention. It is derived from the paper, not this work's number. It is unclear, not an own
+number, in a1 as well (a1's own-number count is then 1).
+
+Where each row comes from (checked against the trial workdir's `raw_materials`):
+- **The materials state these:**
+  - Wallace 2011 as a co-add: `idea.md` line 28 lists "the flux atlases fitted as co-adds (IAG,
+    Kurucz et al. 1984, Wallace et al. 2011)";
+  - Baker 0.35%: `facts_5.4_5.5.md`.
+
+  Neither notes nor a repair of the writer's sentence fixes these.
+- **The writer turned these around:**
+  - Baker: the materials say "without **our** solar model", and the draft says "no solar model";
+  - Wallace: the materials give "files 2 and 3" as this work's data, and the draft says Wallace 2011 used them;
+  - Gordon 2011: the materials give "lab 0.969" with no citation, and the draft cites Gordon 2011 for it;
+  - Hersbach: the draft says ERA5 gives the gas profiles.
+
+Comparison, leaving out Clough (no notes) and Baker 0.35% (materials):
+
+| | a1 | a2 | ab1 | ab2 |
+|---|---|---|---|---|
+| Own number / version | 0 | 1 (Sawczynec) | 1 (Gordon 2011) | 1 (Wallace files) |
+| Overreach | 2 (Hersbach, Ting 2026) | 1 (Hersbach) | 2 (Hersbach, Baker) | 2 (Hersbach, Wallace co-add) |
+
+Reading:
+- **No gain seen in 2 drafts per arm.** These counts can't separate the arms. They don't show the notes
+  helping.
+- **The facts were in the prompt as rendered:**
+  - Reiners' 228 cm and 0.0044 cm⁻¹, at about 4.8k and 8.5k characters into its 16k-character entry;
+  - Wallace 2011's "1983/06/26#1&2", at 6.5k of 12k;
+  - Gordon 2011's "did not model line mixing", at 1.8k of 15k;
+  - Hersbach's CMIP5 greenhouse-gas forcing, at 14.7k of 25k.
+
+  The writer still wrote against them. These are attribution errors in the writer's own sentences.
+  It takes this work's facts from the materials and hangs them on a nearby citation, and notes that sit
+  deep in a 446k-character prompt don't stop that.
+- **Hersbach:** the variable list is not in the guard fields (a known gap); the CMIP5 point did not help.
+- **Not tested: Clough, the main watch item.** Its summary has LBLRTM v8.1 and the AER codes overview.
+  It got no notes because it is an `intro` must-cite and not a candidate outside the Introduction.
+  Every draft cites it in the body anyway (plane-parallel / Beer–Lambert, LBLRTM 12.17); so does Kawahara 2025
+  in a2/ab2. The body set should cover every paper the draft can cite in the body (all must-cites at least).
+
+Options (undecided):
+1. Fix the body set (all must-cites, or every library paper with full text) and rerun ab1/ab2. That takes
+   about an hour and is the only way to test Clough.
+2. Repair after `write`: citecheck finds the row, and the writer rewrites that sentence with the row's
+   reason and the paper's passages. This targets the errors seen here directly.
+3. Fix the two materials items (`idea.md` co-add wording, `facts_5.4_5.5.md` Baker 0.35%).
+
+`writer_paper_notes` stays off by default until one of these is decided.
+
+### Repair after `write`: `citecheck --propose-fixes` on ab1/ab2
+
+The repair step already exists. `citecheck --propose-fixes` proposes one edit per flagged row (narrow
+the sentence, move the citation, or drop it) and re-checks the edited sentence with a full read. Run
+on ab1 and ab2 from their caches (originals kept as `*_citecheck.nofix.*`). Body rows:
+
+| Draft | Flagged | Re-check passes | Right edit | Edit that changes the science |
+|---|---|---|---|---|
+| ab1 | 6 | 5 (+1, see below) | Clough drop, Mlawer narrow, Gordon 2011 drop, Baker drops "no solar model", Hersbach "moisture and ozone" | Reiners: swaps this work's 204.5 cm MOPD / 0.00295 cm⁻¹ FWHM for the paper's 0.0044 cm⁻¹ resolution |
+| ab2 | 7 | 6 (+1) | Clough drop, Clough "described for v8.1 by", Gordon 2022 "parameters", Park drop, Wallace "of which file 2", Wallace drops "co-added" | Hersbach: makes AFGL the default and ERA5 optional, which is wrong |
+
+- Both Clough "drop the only citation" edits were marked "does not pass the re-check": the edited
+  sentence holds no citation, so the re-check found nothing, and an empty re-check counted as failure.
+  Fixed: such an edit now reads "passes (no citation left in the sentence)" (`tests/test_propose_fixes.py`).
+- 11 of 13 edits are right. The 2 bad ones both pass their re-check: the re-check asks whether the
+  cited paper supports the new sentence, not whether the sentence is still true of this work. So fixes
+  stay review-gated (`citefix --apply <ids>`), as now.
+- This fixes the errors Stage B did not (Wallace files, Clough 12.17, Baker "no solar model") at the cost of
+  one review pass. The writer prompt stays the same size.
+
+### Stage B rerun with notes for every must-cite (ab3, ab4)
+
+`paper_notes.body_keys` now takes every must_cite.txt line, `intro` ones too. That gives notes for 31
+papers, Clough 2005 and Kawahara 2025 among them; the library part of the prompt is 544k characters.
+Two new drafts were written from the same workdir, then given the same full citecheck.
+
+| Draft | Body | Bad | Own number / version | Overreach | Unclear |
+|---|---|---|---|---|---|
+| ab3 | 80 | 6 | 2 (Gordon 2022 "typically ~0.01 cm⁻¹ atm⁻¹", Yuk R = 45,000) | 4 (Clough Beer–Lambert / plane-parallel, Kawahara 2022 "evaluates both branches", Baker "no solar model", Hersbach mixing ratios) | 0 |
+| ab4 | 75 | 9 | 2 (Clough LBLRTM 12.17, Baker 0.35%) | 6 (Clough plane-parallel, Kawahara 2022 "executed on all pairs", Hersbach composition, Gordon 2022 "AER lineage", Ting 2026 "building on The Payne", Kurucz 2006 as an NSO archive) | 1 (Park 2014, quote not found, reason reads as support) |
+
+- **Clough with notes: no change.** Both drafts still cite it for plane-parallel / Beer–Lambert
+  transmission, and ab4 still for LBLRTM 12.17, although its notes say v8.1 three times.
+  The notes don't say that the paper has no transfer equations: a claim-free summary lists what a paper
+  does and leaves out, not what it doesn't contain.
+- Leaving out Clough and Baker 0.35%:
+  - own number / version: ab3 2, ab4 0 (a1 0, a2 1);
+  - overreach: ab3 3, ab4 5 (a1 2, a2 1).
+
+  No sign of help; if anything, more overreach on papers that now get notes (Kawahara 2022, Gordon 2022, Ting 2026).
+- New in these drafts: this work's own analysis is placed on a tool paper (Kawahara 2022: "Algorithm 916
+  is executed on all pairs" is this work's profiling result, not the paper's).
+
+**Conclusion on Stage B:** across four drafts, writer notes don't reduce attribution errors.
+The writer has the facts and still puts this work's results on a nearby citation. `--propose-fixes`
+followed by a review fixes most of them (11 of 13 above). Keep `writer_paper_notes` off. The
+`summaries` command is still useful as an input to a better fix prompt or to a review tool.

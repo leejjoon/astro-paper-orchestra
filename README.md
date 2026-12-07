@@ -146,12 +146,28 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - Verdicts are also stored as papertrail answers, so the quotes are clickable in its reader.
 - `--propose-fixes` drafts a minimal edit for each flagged citation and re-checks it with a full
   read. `citefix --apply` applies the ones you choose. Unapplied proposals survive later runs.
+  Read each one before applying it: the re-check asks whether the cited paper supports the new
+  sentence, not whether the sentence is still true of this work (in trials, 11 of 13 were right, and the 2
+  wrong ones changed the method's description).
 - Papers with no full text that the authors vouch for go in
   `<workdir>/citecheck_author_checked.json` (`{key: note}`).
 - The report also lists "Numbers not in the cited paper": numbers in the clause around a citation
   that occur nowhere in the cited paper's text, usually this work's own value put inside a
   citation. It is a hint, not a verdict (no model call); the step records a warning when any are found.
 - `--mode routed` (summary-guided excerpts) is experimental.
+
+Experimental, off by default: per-paper notes for the writer (`design/01-passages-for-the-writer.md`,
+stage B). It didn't reduce citation errors in four trial drafts.
+```bash
+python run_steps.py summaries --workdir work/paper1 [--keys K ...] [--force] [--workers 4]
+python run_steps.py write     --workdir work/paper1 --paper-notes [--corpus <papertrail corpus>]
+```
+`summaries` writes a claim-free summary (made without any draft citations, marked `claim_free`) for
+every library paper with full text. `write --paper-notes` (or `"writer_paper_notes": true` in
+config.json) gives the writer more than the abstract for each paper it can cite in the body: every
+must-cite plus the outline's candidates outside the Introduction. It gets that paper's guard points
+(status, not done, limitations, data and codes) and up to 8 verbatim passages. Papers without a
+full text are marked "Full text: NOT AVAILABLE". The writer prompt grows about 4×.
 
 `templates/aastex7` is an AAS journals (AASTeX v7.0.1) template with astronomy-specific writing guidelines. `templates/openjournal` is the same for The Open Journal of Astrophysics (`openjournal.cls`, with `aasjournalmacros.sty` so ADS BibTeX journal macros resolve, and `aasjournal.bst`).
 

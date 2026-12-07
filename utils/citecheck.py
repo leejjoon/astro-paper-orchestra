@@ -242,7 +242,13 @@ class Corpus:
         s = json.load(open(path))
         return s if s.get("index_fingerprint") == self.fingerprint(doc_id) else None
 
-    def save_summary(self, doc_id: str, summary: Dict, model: str) -> None:
+    def claim_free_summary(self, doc_id: str) -> Optional[Dict]:
+        """The saved summary only if it was written without any draft's claims in view
+        (`summarize`); citecheck's own summaries are written while judging a draft."""
+        s = self.summary(doc_id)
+        return s if s and s.get("claim_free") else None
+
+    def save_summary(self, doc_id: str, summary: Dict, model: str, claim_free: bool = False) -> None:
         os.makedirs(self.summary_dir, exist_ok=True)
         valid = self.node_ids(doc_id)
         for field, points in summary.items():
@@ -251,7 +257,9 @@ class Corpus:
                     if isinstance(p, dict) and "node_ids" in p:
                         p["node_ids"] = [n for n in p.get("node_ids") or [] if n in valid]
         with open(os.path.join(self.summary_dir, f"{doc_id}.json"), "w") as f:
-            json.dump({"doc_id": doc_id, "model": model, "prompt_version": PROMPT_VERSION,
+            json.dump({"doc_id": doc_id, "model": model,
+                       "prompt_version": SUMMARY_PROMPT_VERSION if claim_free else PROMPT_VERSION,
+                       "claim_free": claim_free,
                        "index_fingerprint": self.fingerprint(doc_id), "summary": summary},
                       f, indent=1, ensure_ascii=False)
 
@@ -294,6 +302,65 @@ def _full_prompt(doc_id: str, paper: str, items: List[Dict], want_summary: bool)
     return (f"{task}\n\n{RULES}{extra}\n\nReturn JSON only: {out}\nwith one result for every "
             f"claim_id given.\n\n=== THE CITED PAPER ({doc_id}) ===\n{paper}\n=== END OF PAPER ===\n\n"
             f"=== CITATIONS TO CHECK ===\n{_claims_block(items)}")
+
+
+SUMMARY_PROMPT_VERSION = "summary-v1"
+WRITER_FIELDS = ("status", "not_done", "limitations", "data_and_codes")
+
+
+def summary_prompt(doc_id: str, paper: str) -> str:
+    """A summary written from the paper alone, with no draft's claims in view."""
+    return ("You are summarizing one astronomy paper. You read the whole paper. The summary will be "
+            "given to a writer who may cite this paper, and used to check what drafts attribute to it. "
+            "Be specific, with the numbers the paper gives, and tie every point to the node_ids that "
+            "state it. Be thorough in not_done, limitations and status: the writer relies on them to "
+            "avoid attributing to this paper what it does not do, does not claim or only plans. In "
+            "data_and_codes give the exact versions, instruments and values the paper itself uses.\n"
+            "- Use only this paper's text, never outside knowledge. Never use the reference list.\n\n"
+            f"Return JSON only: {{{SUMMARY_SCHEMA}}}\n\n"
+            f"=== THE PAPER ({doc_id}) ===\n{paper}\n=== END OF PAPER ===")
+
+
+def summarize(corpus: "Corpus", doc_id: str, llm_call: Callable[[str], Optional[Dict]], model: str) -> Dict:
+    """Write and save a claim-free summary of one paper. Raises ValueError if the model gives
+    none, so a paper never silently goes without one."""
+    parsed = llm_call(summary_prompt(doc_id, corpus.paper_text(doc_id))) or {}
+    summary = parsed.get("summary") if isinstance(parsed, dict) else None
+    if not isinstance(summary, dict) or not any(summary.get(f) for f in ("scope", "methods", "results")):
+        raise ValueError(f"{doc_id}: the model returned no usable summary")
+    corpus.save_summary(doc_id, summary, model, claim_free=True)
+    return corpus.claim_free_summary(doc_id)
+
+
+def writer_notes(corpus: "Corpus", doc_id: str, max_passages: int = 8,
+                 passage_chars: int = 800) -> Optional[Dict]:
+    """What the writer gets for a paper beyond its abstract, from its claim-free summary:
+    the points under WRITER_FIELDS (paraphrase), and up to `max_passages` verbatim passages
+    those points cite. Passages are taken one point at a time, cycling through the fields in
+    WRITER_FIELDS order, each point giving its first node not yet taken. None without a
+    claim-free summary."""
+    s = corpus.claim_free_summary(doc_id)
+    if not s:
+        return None
+    summ = s["summary"]
+    points = {f: [p for p in summ.get(f) or [] if isinstance(p, dict) and p.get("text")]
+              for f in WRITER_FIELDS}
+    text = {nid: tx for nid, _, _, tx in corpus.nodes(doc_id)}
+    picked: List[str] = []
+    queues = {f: list(points[f]) for f in WRITER_FIELDS}
+    while len(picked) < max_passages and any(queues.values()):
+        for f in WRITER_FIELDS:
+            if len(picked) >= max_passages or not queues[f]:
+                continue
+            p = queues[f].pop(0)
+            nid = next((n for n in p.get("node_ids") or [] if n in text and n not in picked), None)
+            if nid:
+                picked.append(nid)
+    passages = []
+    for nid in picked:
+        tx = " ".join(text[nid].split())
+        passages.append({"node_id": nid, "text": tx if len(tx) <= passage_chars else tx[:passage_chars - 1] + "…"})
+    return {"points": points, "passages": passages}
 
 
 def _route_prompt(doc_id: str, summary: Dict, sections: List[str], items: List[Dict]) -> str:
@@ -550,9 +617,12 @@ def propose_fixes(rows: List[Dict], tex: str, llm_call, recheck: Callable[[str, 
             checked = recheck(new_tex, probe)
             fix["recheck"] = [{"key": c["key"], "verdict": c["verdict"], "explanation": c["explanation"]}
                               for c in checked]
-            fix["status"] = ("passes" if checked and all(c["verdict"] in GOOD or c["verdict"] == "no_fulltext"
-                                                          for c in checked)
-                             else "does not pass the re-check")
+            if not checked and fix["kind"] == "drop_citation" and "\\cite" not in fix["new"]:
+                fix["status"] = "passes (no citation left in the sentence)"
+            else:
+                fix["status"] = ("passes" if checked and all(c["verdict"] in GOOD or c["verdict"] == "no_fulltext"
+                                                              for c in checked)
+                                 else "does not pass the re-check")
         fixes.append(fix)
     return fixes
 

@@ -402,6 +402,7 @@ def cmd_write(args):
     require(work.citation_map, "Run `literature` first.")
     model = args.model or cfg["writer_model"]
     outline = work.lit_outline if osp.exists(work.lit_outline) else work.outline
+    notes = _writer_paper_notes(work, cfg, args) if (args.paper_notes or cfg.get("writer_paper_notes")) else None
     backup(work, "write", [work.draft, work.draft.replace(".tex", ".pdf")])
 
     t0 = time.time()
@@ -414,12 +415,88 @@ def cmd_write(args):
         figures_info_path=work.figures_info,
         guidelines_path=work.guidelines,
         model_name=model,
+        paper_notes=notes,
     ).run(output_path=work.draft)
     pdf = compile_tex(work.draft) if osp.exists(work.draft) else None
     work.mark("write", model=model, compiled=bool(pdf))
     report(t0, [work.draft, pdf or work.draft.replace(".tex", ".pdf")])
     if not pdf:
         print("   PDF did not compile; see latex_writeup/raw_draft_paper.log")
+
+
+def _corpus_root(work, cfg, args):
+    root = osp.abspath(getattr(args, "corpus", None) or cfg.get("refs_corpus") or "")
+    if not osp.exists(osp.join(root, "data", "kb.sqlite")):
+        sys.exit(f"No papertrail corpus at {root!r}; pass --corpus or set refs_corpus in config.json.")
+    return root
+
+
+def _library_bib(work):
+    path = osp.join(work.lit_dir, "references.bib")
+    return open(path if osp.exists(path) else osp.join(work.latex, "references.bib"), encoding="utf-8").read()
+
+
+def _writer_paper_notes(work, cfg, args):
+    """Per-paper notes for the writer (design/01 stage B; see utils/paper_notes.py)."""
+    from utils import citecheck, paper_notes
+    corpus = citecheck.Corpus(_corpus_root(work, cfg, args))
+    outline_path = work.lit_outline if osp.exists(work.lit_outline) else work.outline
+    must = osp.join(work.materials, "must_cite.txt")
+    notes, missing, body = paper_notes.build(
+        json.load(open(work.citation_map)), _library_bib(work), json.load(open(outline_path)),
+        open(must).read() if osp.exists(must) else "", corpus)
+    if missing:
+        sys.exit(f"{len(missing)} body paper(s) have full text but no claim-free summary; run "
+                 f"`run_steps.py summaries --workdir {work.root}` first: {', '.join(missing)}")
+    n_notes = sum(1 for v in notes.values() if v["notes"])
+    n_none = sum(1 for v in notes.values() if not v["fulltext"])
+    print(f">> Paper notes: {n_notes} body papers with notes, {n_none} marked 'no full text', "
+          f"{len(notes) - n_notes - n_none} abstract only.")
+    return notes
+
+
+def cmd_summaries(args):
+    """Claim-free summaries (design/01 stage B): one full read per library paper, written from
+    the paper alone, saved in the corpus where citecheck and `write --paper-notes` use them."""
+    from concurrent.futures import ThreadPoolExecutor
+    from utils import citecheck, paper_notes, step_problems
+    from utils.llm_backend_utils import call_llm_with_text_prompt
+    work = Work(args.workdir)
+    cfg = work.load_config()
+    model = args.model or cfg.get("citecheck_model") or cfg["writer_model"]
+    corpus = citecheck.Corpus(_corpus_root(work, cfg, args))
+    docs = paper_notes.library_docs(json.load(open(work.citation_map)).keys(), _library_bib(work))
+    keys = args.keys or sorted(docs)
+    unknown = [k for k in keys if k not in docs]
+    if unknown:
+        sys.exit(f"Not in the library: {', '.join(unknown)}")
+    todo = [(k, docs[k]) for k in keys if docs[k] and corpus.has(docs[k])
+            and (args.force or not corpus.claim_free_summary(docs[k]))]
+    skipped = len([k for k in keys if not (docs[k] and corpus.has(docs[k]))])
+    print(f">> {len(todo)} claim-free summaries to write with {model} "
+          f"({skipped} without full text; {len(keys) - skipped - len(todo)} already done).")
+
+    def llm(prompt):
+        return call_llm_with_text_prompt(prompt, model, generation_configs={"temperature": 0.0},
+                                         check_parsed_response_not_none=False).get("parsed_response")
+
+    def one(item):
+        k, d = item
+        try:
+            s = citecheck.summarize(citecheck.Corpus(corpus.root), d, llm, model)
+            n = sum(len(s["summary"].get(f) or []) for f in citecheck.WRITER_FIELDS)
+            print(f"   ok      {k}: {n} guard points")
+            return None
+        except Exception as e:
+            print(f"   FAILED  {k}: {e}")
+            return k
+
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=args.workers) as ex:
+        failed = [k for k in ex.map(one, todo) if k]
+    if failed:
+        step_problems.error("summaries", f"{len(failed)} paper(s) got no summary: {', '.join(failed)}")
+    report(t0, [corpus.summary_dir])
 
 
 def cmd_refine(args):
@@ -821,7 +898,11 @@ def main():
     sp = add("remove-figure", cmd_remove_figure, "Unregister a figure.", model=False)
     sp.add_argument("--name", required=True)
 
-    add("write", cmd_write, "Write the remaining sections -> raw_draft_paper.tex.")
+    sp = add("write", cmd_write, "Write the remaining sections -> raw_draft_paper.tex.")
+    sp.add_argument("--paper-notes", action="store_true",
+                    help="Give the writer each body paper's claim-free summary notes and passages, and mark "
+                         "papers without full text (needs `summaries`; config: writer_paper_notes).")
+    sp.add_argument("--corpus", help="papertrail corpus root for --paper-notes (default: refs_corpus).")
     sp = add("refine", cmd_refine, "Review and revise the draft (one new round folder per run).")
     sp.add_argument("--rounds", type=int, default=1, help="Review/revise iterations in this run.")
     sp.add_argument("--from-tex", help="Refine this .tex instead of the latest result.")
@@ -831,6 +912,12 @@ def main():
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
     sp.add_argument("--sources", nargs="*", help="Extra source files (e.g. current JSON reports).")
     sp.add_argument("--show", type=int, default=30, help="How many findings to print.")
+
+    sp = add("summaries", cmd_summaries, "Claim-free summaries of the library papers (full read each).")
+    sp.add_argument("--corpus", help="papertrail corpus root (default: refs_corpus in config.json).")
+    sp.add_argument("--keys", nargs="*", help="Only these citation keys.")
+    sp.add_argument("--force", action="store_true", help="Rewrite summaries that already exist.")
+    sp.add_argument("--workers", type=int, default=4)
 
     sp = add("fulltexts", cmd_fulltexts, "Fetch full texts for the whole library; list the rest "
              "for papertrail's inbox page.", model=False)
