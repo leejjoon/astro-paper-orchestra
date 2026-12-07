@@ -723,8 +723,9 @@ def cmd_fulltexts(args):
           f"waiting to be converted, {len(wanted) - received} to download by hand.")
     print(f"   Wanted list: {out}")
     pt = cfg.get("papertrail_python") or "python"
-    print(f"   Open the inbox:  {pt} -m papertrail.cli inbox --wanted {out}")
-    print("   (then http://127.0.0.1:8020/; from another machine: ssh -L 8020:127.0.0.1:8020 <this host>)")
+    print(f"   Web page:  {pt} -m papertrail.cli inbox serve --wanted {out}")
+    print("     (then http://127.0.0.1:8020/; from another machine: ssh -L 8020:127.0.0.1:8020 <this host>)")
+    print(f"   Terminal:  {pt} -m papertrail.cli inbox list|add|convert --wanted {out}")
 
 
 def cmd_citefix(args):

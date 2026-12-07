@@ -127,8 +127,9 @@ python run_steps.py citefix   --workdir work/paper1 --apply <id> ...
 (arXiv only for papers that exist only on arXiv), and writes `<workdir>/wanted_fulltexts.json`
 listing what is still missing. Open it with papertrail's inbox page
 (`papertrail inbox --wanted <workdir>/wanted_fulltexts.json`) to drop in hand-downloaded
-files and convert them; the page asks before converting more than `convert_ask_above`
-(config.json, default 30) papers at once.
+files and convert them, or use it from a terminal (`papertrail inbox list`, `add <files>`,
+which matches each file to its paper by DOI, and `convert`). Both ask before converting
+more than `convert_ask_above` (config.json, default 30) papers at once.
 
 `citecheck` reads every cited paper's full text, never an abstract or the model's memory. Papers
 come from a [papertrail](https://github.com/leejjoon/papertrail) corpus (`refs_corpus` and
