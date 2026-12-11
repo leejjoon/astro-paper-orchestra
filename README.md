@@ -154,6 +154,13 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - The report also lists "Numbers not in the cited paper": numbers in the clause around a citation
   that occur nowhere in the cited paper's text, usually this work's own value put inside a
   citation. It is a hint, not a verdict (no model call); the step records a warning when any are found.
+- The model is `citecheck_model` in `<workdir>/config.json` (default: `writer_model`); `--model`
+  overrides it for one run. The cache is per model, so switching models re-reads everything.
+  On 223 labelled citations (2026-12-11), Gemini 4 Hydrogen kept 21 of 22 earlier Gemini 4 Neon
+  flags, as a fresh Neon run did, at about 2.7× the speed. It was more lenient on a grouped
+  citation (one real miss) and gave one false flag. Hydrogen suits routine runs; do the final
+  run before submission with `--model google/gemini-4-neon --fresh`. `--propose-fixes` was not
+  tested with Hydrogen.
 - `--mode routed` (summary-guided excerpts) is experimental.
 
 Experimental, off by default: per-paper notes for the writer (`design/01-passages-for-the-writer.md`,
