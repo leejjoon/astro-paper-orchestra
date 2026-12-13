@@ -1,6 +1,6 @@
 # Design #3: paper-orchestra as a hosted service, group first
 
-Status: draft for review, 2026-12-13. No code yet. The open decisions are at the end.
+Status: decided 2026-12-13 (all four decisions answered). No code yet.
 
 ## Goal
 
@@ -18,6 +18,14 @@ get there.
   come in as uploads: papertrail's inbox page, `ingest-epub`/`ingest-pdf`, or `ingest-json`
   for an existing Datalab/Marker conversion. Fetching from the server stays limited to
   open-access and arXiv-only papers (the standing rules).
+- **The service's copy of the `.tex` is the master.** Overleaf follows it. Edits made
+  on Overleaf come back only through a pull that shows the diff for review; the sync
+  refuses to push over Overleaf changes that haven't been pulled.
+- **Each person runs their own service instance** under their own account on the
+  group machine: their own keys, work directories and corpus. No shared login.
+- **API and command line first;** the web page comes after.
+- **An agent at review points:** Claude Code or the Agent SDK, with the pipeline
+  commands, papertrail (MCP) and git as tools.
 
 ## How each step fits
 
@@ -35,7 +43,7 @@ get there.
 | refine | Fits, needs a guard | ~20 min. Its review screen is HANDOFF recommendation #5: every added number, citation and claim listed against the input and re-checked. |
 | factcheck | Fits | Fast, automatic. |
 | citecheck / propose-fixes | Fits | Up to tens of minutes; one job per project at a time because the cache has one writer. Fixes are suggestions with an apply button. |
-| Overleaf | Needs a decision | `sync.sh` overwrites Overleaf with the local copy. Decision 1. |
+| Overleaf | Fits | The service's copy is the master; `sync.sh` gains a check that refuses to overwrite Overleaf edits not yet pulled. |
 
 ## Build the phase-2 way now
 
@@ -51,11 +59,11 @@ These are cheap now and a rewrite later:
    it.
 5. **Figures by push** (design/02 Stage 1), even though the authors' repository is on the
    same machine.
-6. **One master copy of the `.tex`** (decision 1).
+6. **One master copy of the `.tex`:** the service's copy.
 
 ## Safe to leave for phase 2
 
-- Sign-up, login and billing (phase 1 can use machine accounts or a simple login).
+- Sign-up, login and billing (phase 1 uses each person's machine account).
 - Strict isolation between users.
 - Full LaTeX sandboxing (shell-escape stays off in phase 1).
 - Concurrent jobs on one project, and papertrail's whole-index rebuild per ingest.
@@ -67,19 +75,15 @@ These are cheap now and a rewrite later:
 - **Materials prepared by someone else.** So far one person prepared every materials
   set. A second group member, or a second paper, should go through materials
   preparation on the service. This is the real test of whether outside users can work.
-- **Review steps without an agent.** At each review point the work was diffing, reading
-  papers, hand fixes and logging. Check whether the review page (diff, evidence pane from
-  papertrail's reader, apply buttons) is enough, or whether it needs the agent panel
-  sketched in HANDOFF.
+- **Review with the agent's tools only.** At each review point the work was diffing,
+  reading papers, hand fixes and logging, done by an agent with full shell access. Check
+  that the agent can do the same through the pipeline commands, papertrail and git alone,
+  and that every change it makes lands in the action log.
 
-## Decisions for you
+## Decisions (answered 2026-12-13)
 
-1. **Master copy of the `.tex`:** the service's copy, with Overleaf following it (today's
-   `sync.sh` behaviour, plus a check that refuses to overwrite Overleaf edits), or
-   Overleaf as the master, with the service pulling before each step.
-2. **Login on the group machine:** machine accounts (each person runs their own service
-   instance) or one service with a simple login.
-3. **First interface:** API + command line first and the web page after, or the
-   read-mostly page (step rail, diff, evidence) from the start.
-4. **Agent at review points:** none in phase 1, or Claude Code / the Agent SDK with the
-   pipeline commands, papertrail and git as tools.
+1. **Master copy of the `.tex`:** the service's copy; Overleaf follows it.
+2. **Login on the group machine:** each person runs their own instance.
+3. **First interface:** API and command line first; the web page after.
+4. **Agent at review points:** Claude Code / the Agent SDK with the pipeline commands,
+   papertrail and git as tools.
