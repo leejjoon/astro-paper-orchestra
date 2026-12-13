@@ -251,6 +251,7 @@ $PY $PO citecheck  --workdir work/paper1 --mode full [--fresh] [--keys K1 K2 --l
 $PY $PO citefix    --workdir work/paper1 --apply ID1 ID2          # space-separated
 $PY $PO status     --workdir work/paper1
 papertrail ingest-epub|ingest-pdf FILE --corpus refs_corpus --doc-id BIBCODE --fulltext-source publisher_epub|publisher_pdf [--mode accurate]
+papertrail ingest-json DATALAB_OR_MARKER.json --corpus refs_corpus --doc-id BIBCODE --fulltext-source publisher_pdf   # existing conversion, no Datalab call
 papertrail serve --corpus refs_corpus
 ```
 
