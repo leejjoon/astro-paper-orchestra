@@ -18,9 +18,9 @@ get there.
   come in as uploads: papertrail's inbox page, `ingest-epub`/`ingest-pdf`, or `ingest-json`
   for an existing Datalab/Marker conversion. Fetching from the server stays limited to
   open-access and arXiv-only papers (the standing rules).
-- **The service's copy of the `.tex` is the master.** Overleaf follows it. Edits made
-  on Overleaf come back only through a pull that shows the diff for review; the sync
-  refuses to push over Overleaf changes that haven't been pulled.
+- **The service's copy of the `.tex` is the master.** Overleaf follows it. `sync.sh`
+  already refuses to push when `main.tex` was edited on Overleaf since the last push,
+  and shows the diff; those edits are ported into the master by hand, then reviewed.
 - **Each person runs their own service instance** under their own account on the
   group machine: their own keys, work directories and corpus. No shared login.
 - **API and command line first;** the web page comes after.
@@ -43,7 +43,7 @@ get there.
 | refine | Fits, needs a guard | ~20 min. Its review screen is HANDOFF recommendation #5: every added number, citation and claim listed against the input and re-checked. |
 | factcheck | Fits | Fast, automatic. |
 | citecheck / propose-fixes | Fits | Up to tens of minutes; one job per project at a time because the cache has one writer. Fixes are suggestions with an apply button. |
-| Overleaf | Fits | The service's copy is the master; `sync.sh` gains a check that refuses to overwrite Overleaf edits not yet pulled. |
+| Overleaf | Fits | The service's copy is the master. `sync.sh` already refuses to overwrite Overleaf edits (it compares with the last pushed `main.tex` and shows the diff). |
 
 ## Build the phase-2 way now
 
