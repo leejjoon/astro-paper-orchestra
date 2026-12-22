@@ -11,7 +11,9 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
   <img src="assets/overview.png" alt="PaperOrchestra Overview" width="90%"/>
 </div>
 
-**Developing the SciCollab integration?** Start with the [integration handoff and offline factcheck example](design/README.md).
+**This fork helps researchers turn their own materials into manuscripts they can verify, one step at a time.**
+Read the [project vision and success criteria](VISION.md) or start with the
+[SciCollab integration handoff and offline factcheck example](design/README.md).
 
 ## Key Features
 

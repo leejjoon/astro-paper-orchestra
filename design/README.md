@@ -5,6 +5,9 @@ text-only numerical check on a user-uploaded manuscript through a worker.
 This branch contains the design and reproducible input files. It does not register
 or deploy a worker.
 
+Read the [project vision](../VISION.md) for the research workflow we want to
+support and how we will judge success beyond the first integration test.
+
 ## Resume in a separate checkout
 
 If you received a Git bundle, clone the branch directly from it. A fresh checkout
@@ -14,7 +17,7 @@ keeps any work in an existing Paper Orchestra directory untouched.
 git clone --branch design/scicollab-integration paper-orchestra.bundle paper-orchestra
 cd paper-orchestra
 git status -sb
-git log --first-parent -3 --oneline
+git log --first-parent -4 --oneline
 ```
 
 The code baseline is `cbc45b8`, which follows the Google upstream merge `1c85ea6`.
