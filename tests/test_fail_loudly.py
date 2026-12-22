@@ -1,4 +1,4 @@
-"""Sub-step failures are recorded and make the step fail; BizRouter requests fit its size
+"""Sub-step failures are recorded and make the step fail; gateway requests fit its size
 limit. Nothing reaches the network.
 
 Run from the repository root:  python -m unittest tests.test_fail_loudly
@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import run_steps  # noqa: E402
-from utils import bizrouter_utils, gemini_utils, step_problems  # noqa: E402
+from utils import gemini_utils, llm_gateway, step_problems  # noqa: E402
 from methods.agents import content_refinement_agent as cra  # noqa: E402
 
 
@@ -24,16 +24,24 @@ import openai  # noqa: E402
 
 
 def HTTPError(status_code):
-    """The exception the OpenAI SDK (BizRouter's client) raises for an HTTP error status."""
-    rsp = httpx2.Response(status_code, request=httpx2.Request("POST", "https://bizrouter.invalid/v1"))
+    """The exception the OpenAI SDK (the gateway client) raises for an HTTP error status."""
+    rsp = httpx2.Response(status_code, request=httpx2.Request("POST", "https://gateway.invalid/v1"))
     return openai.APIStatusError("Request body exceeds the permitted size", response=rsp, body=None)
+
+
+def fake_provider(name="testgw", **env):
+    """A generic gateway built from <NAME>_* variables, without reading the real .env."""
+    p = llm_gateway._env_prefix(name)
+    env = {f"{p}_BASE_URL": "https://gateway.invalid/v1", f"{p}_API_KEY": "k",
+           **{f"{p}_{k}": v for k, v in env.items()}}
+    with mock.patch.dict(os.environ, env):
+        return llm_gateway.make_provider(name)
 
 
 class Retries(unittest.TestCase):
     def call(self, side_effect):
         gen = mock.Mock(side_effect=side_effect)
-        with mock.patch.object(bizrouter_utils, "USE_BIZROUTER", True), \
-             mock.patch.object(bizrouter_utils, "generate_text", gen), \
+        with mock.patch.object(llm_gateway, "active", return_value=mock.Mock(generate_text=gen)), \
              mock.patch.object(gemini_utils, "get_genai_client", return_value=None), \
              mock.patch.object(gemini_utils.time, "sleep"):
             try:
@@ -54,9 +62,9 @@ class Retries(unittest.TestCase):
         choice = mock.Mock(finish_reason="content_filter", message=mock.Mock(content=""))
         client = mock.Mock()
         client.chat.completions.create.return_value = mock.Mock(choices=[choice])
-        with mock.patch.object(bizrouter_utils, "USE_BIZROUTER", True), \
-             mock.patch.object(bizrouter_utils, "get_bizrouter_client", return_value=client), \
-             mock.patch.object(bizrouter_utils, "resolve_model_name", side_effect=lambda m: m), \
+        gw = fake_provider()
+        with mock.patch.object(llm_gateway, "active", return_value=gw), \
+             mock.patch.object(gw, "client", return_value=client), \
              mock.patch.object(gemini_utils, "get_genai_client", return_value=None), \
              mock.patch.object(gemini_utils.time, "sleep"):
             with self.assertRaisesRegex(ValueError, "content filter"):
@@ -71,7 +79,7 @@ class Retries(unittest.TestCase):
 
 
 class RequestSize(unittest.TestCase):
-    """Images are shrunk so a BizRouter request stays under its body limit."""
+    """Images are shrunk so a gateway request stays under its body limit."""
 
     def png(self, w=1200, h=1600, seed=0):
         import cv2
@@ -81,28 +89,27 @@ class RequestSize(unittest.TestCase):
 
     def content(self, n):
         return [{"type": "text", "text": "prompt"}] + \
-               [bizrouter_utils._image_part(self.png(seed=i)) for i in range(n)]
+               [llm_gateway.image_part(self.png(seed=i)) for i in range(n)]
 
     def test_small_request_is_unchanged(self):
         c = self.content(1)
-        self.assertIs(bizrouter_utils.fit_images(c, max_bytes=10**8), c)
+        self.assertIs(llm_gateway.fit_images(c, max_bytes=10**8), c)
 
     def test_large_request_is_shrunk_under_the_limit(self):
         c = self.content(3)
-        limit = bizrouter_utils._request_bytes(c, []) // 4
-        out = bizrouter_utils.fit_images(c, max_bytes=limit)
-        self.assertLessEqual(bizrouter_utils._request_bytes(out, []), limit)
+        limit = llm_gateway.request_bytes(c, []) // 4
+        out = llm_gateway.fit_images(c, max_bytes=limit)
+        self.assertLessEqual(llm_gateway.request_bytes(out, []), limit)
         self.assertEqual(len(out), len(c))
         self.assertTrue(all(p["image_url"]["url"].startswith("data:image/jpeg") for p in out[1:]))
 
     def test_impossible_limit_fails_before_sending(self):
-        with self.assertRaisesRegex(ValueError, "Request too large for BizRouter"):
-            bizrouter_utils.fit_images(self.content(2), max_bytes=10_000)
+        with self.assertRaisesRegex(llm_gateway.NonRetryableError, "Request too large for BizRouter"):
+            llm_gateway.fit_images(self.content(2), max_bytes=10_000, gateway="BizRouter")
 
     def test_too_large_is_not_retried(self):
-        gen = mock.Mock(side_effect=ValueError("Request too large for BizRouter: 40 MB"))
-        with mock.patch.object(bizrouter_utils, "USE_BIZROUTER", True), \
-             mock.patch.object(bizrouter_utils, "generate_text", gen), \
+        gen = mock.Mock(side_effect=llm_gateway.NonRetryableError("Request too large: 40 MB"))
+        with mock.patch.object(llm_gateway, "active", return_value=mock.Mock(generate_text=gen)), \
              mock.patch.object(gemini_utils, "get_genai_client", return_value=None), \
              mock.patch.object(gemini_utils.time, "sleep"):
             with self.assertRaises(ValueError):

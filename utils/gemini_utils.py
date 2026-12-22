@@ -26,7 +26,7 @@ import threading
 
 import dotenv
 
-from utils import bizrouter_utils
+from utils import llm_gateway
 
 dot_file = os.path.join(os.path.dirname(__file__), "../.env")
 dotenv.load_dotenv(dot_file)
@@ -43,7 +43,7 @@ def get_genai_client() -> genai.Client:
     them). Vertex AI takes precedence over GEMINI_API_KEY when both are set.
     """
     global _genai_client
-    if bizrouter_utils.USE_BIZROUTER:
+    if llm_gateway.active() is not None:
         return None
     if _genai_client is None:
         with _genai_client_lock:
@@ -160,7 +160,7 @@ def parse_gemini_json_latex_response(response_text: str) -> Dict[str, Any]:
 
 
 def http_status(e: Exception):
-    """The HTTP status of an API error (openai/BizRouter: status_code; google-genai: code), or None."""
+    """The HTTP status of an API error (openai SDK / gateways: status_code; google-genai: code), or None."""
     for attr in ("status_code", "code"):
         v = getattr(e, attr, None)
         if isinstance(v, int) and 100 <= v < 600:
@@ -189,8 +189,9 @@ def call_gemini_with_contents(
     genai_client = get_genai_client()
     for attempt in range(max_retries):
         try:
-            if bizrouter_utils.USE_BIZROUTER:
-                raw_response = bizrouter_utils.generate_text(
+            gateway = llm_gateway.active()
+            if gateway is not None:
+                raw_response = gateway.generate_text(
                     contents, model_name, generation_configs
                 )
             else:
@@ -226,6 +227,10 @@ def call_gemini_with_contents(
                 f"Warning: Gemini API call failed on attempt {attempt + 1} of {max_retries}. Error: {error_msg}",
             )
 
+            if isinstance(e, llm_gateway.NonRetryableError):
+                print("This error would recur on retry. Not retrying.")
+                raise e
+
             status = http_status(e)
             if status is not None and 400 <= status < 500 and status not in (408, 429):
                 print(f"HTTP {status} is a client error; retrying would fail the same way. Not retrying.")
@@ -238,9 +243,6 @@ def call_gemini_with_contents(
                 or "400 invalid_argument" in error_msg.lower()
                 or "error code: 400" in error_msg.lower()
                 or "error code: 422" in error_msg.lower()
-                or "is not offered by bizrouter" in error_msg.lower()
-                or "request too large for bizrouter" in error_msg.lower()
-                or "finish_reason=content_filter" in error_msg.lower()
             ):
                 print("Detected input token count exceed. Not retrying.")
                 raise e
@@ -328,9 +330,10 @@ def generate_image_with_gemini(
 
     genai_client = get_genai_client()
     for attempt in range(max_retries):
-        if bizrouter_utils.USE_BIZROUTER:
+        gateway = llm_gateway.active()
+        if gateway is not None:
             try:
-                img_bytes = bizrouter_utils.generate_image(
+                img_bytes = gateway.generate_image(
                     model_name,
                     prompt,
                     aspect_ratio=aspect_ratio,
@@ -344,7 +347,7 @@ def generate_image_with_gemini(
                     return base64.b64encode(img_bytes).decode("utf-8")
                 raise ValueError("No image returned")
             except Exception as e:
-                print(f"Warning: BizRouter image generation failed {e}.")
+                print(f"Warning: {gateway.display_name} image generation failed {e}.")
                 if attempt + 1 == max_retries:
                     print(f"Error: All {max_retries} retry attempts failed for image generation.")
                     break

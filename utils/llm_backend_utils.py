@@ -30,16 +30,16 @@ from utils.openai_utils import (
     get_openai_image_part_from_path,
 )
 from utils.pdf_utils import load_paper
-from utils import bizrouter_utils
+from utils import llm_gateway
 
 
 def _use_openai_sdk(model_name: str) -> bool:
     """True when the call should go through the native OpenAI SDK path.
 
-    With BizRouter enabled every model (Gemini, GPT, Claude, ...) goes through
-    the Gemini-style path, which is served by the BizRouter adapter.
+    With an OpenAI-compatible gateway enabled (LLM_BACKEND), every model (Gemini,
+    GPT, Claude, ...) goes through the Gemini-style path, which the gateway serves.
     """
-    if bizrouter_utils.USE_BIZROUTER:
+    if llm_gateway.active() is not None:
         return False
     name = model_name.lower()
     return "gpt" in name or "o1" in name or "o3" in name

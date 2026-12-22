@@ -61,6 +61,20 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     # JPEG and scaled down to fit; BizRouter answers larger bodies with HTTP 413.
     # BIZROUTER_MAX_REQUEST_MB=8
 
+    # Optional: any other OpenAI-compatible gateway (OpenRouter, LiteLLM, vLLM, ...).
+    # Pick a name; its settings are <NAME>_*. Model names are passed through unchanged
+    # (map them with <NAME>_MODEL_ALIASES=gemini-3-flash=google/gemini-3-flash,...).
+    # LLM_BACKEND=openrouter
+    # OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+    # OPENROUTER_API_KEY=your_key
+    # How the literature step's web search is requested (default none: the step fails):
+    #   suffix:<s>   append to the model id      OPENROUTER_SEARCH=suffix::online
+    #   model:<id>   a dedicated search model    OPENROUTER_SEARCH=model:perplexity/sonar-pro
+    #   body:<json>  extra request fields        OPENROUTER_SEARCH=body:{"web_search_options":{}}
+    # OPENROUTER_MAX_REQUEST_MB=20   # no limit unless set; also _PDF_DPI, _PDF_MAX_PAGES
+    # A gateway with other quirks (model names, parameters, image API) is a Provider
+    # subclass registered in utils/llm_gateway.py (see BizRouterProvider).
+
     # if you want to run demo and send emails to yourself at the end, set these 2 fields as well
     SMTP_EMAIL=your_email
     SMTP_PASSWORD=your_password
