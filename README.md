@@ -11,6 +11,8 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
   <img src="assets/overview.png" alt="PaperOrchestra Overview" width="90%"/>
 </div>
 
+**Developing the SciCollab integration?** Start with the [integration handoff and offline factcheck example](design/README.md).
+
 ## Key Features
 
 - **Multi-Agent Pipeline**: Orchestrates specialized agents (Outline, Literature Review, Section Writing, Content Refinement, Plotting) for end-to-end paper generation.

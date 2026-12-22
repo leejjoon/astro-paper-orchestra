@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "findings": [
+    {
+      "line": 3,
+      "number": "57",
+      "context": "The final sample contains 57 spectra."
+    }
+  ],
+  "leftovers": [
+    {
+      "line": 4,
+      "match": "TODO",
+      "context": "TODO confirm sample selection."
+    }
+  ]
+}
