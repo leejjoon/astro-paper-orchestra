@@ -29,13 +29,13 @@ def HTTPError(status_code):
     return openai.APIStatusError("Request body exceeds the permitted size", response=rsp, body=None)
 
 
-def fake_provider(name="testgw", **env):
-    """A generic gateway built from <NAME>_* variables, without reading the real .env."""
-    p = llm_gateway._env_prefix(name)
-    env = {f"{p}_BASE_URL": "https://gateway.invalid/v1", f"{p}_API_KEY": "k",
-           **{f"{p}_{k}": v for k, v in env.items()}}
-    with mock.patch.dict(os.environ, env):
-        return llm_gateway.make_provider(name)
+def fake_provider():
+    """A generic gateway built from test settings, without reading the real .env."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(llm_gateway.ENV_PREFIX)}
+    env.update({llm_gateway.ENV_PREFIX + "BASE_URL": "https://gateway.invalid/v1",
+                llm_gateway.ENV_PREFIX + "API_KEY": "k"})
+    with mock.patch.dict(os.environ, env, clear=True):
+        return llm_gateway.make_provider("openai-compatible")
 
 
 class Retries(unittest.TestCase):

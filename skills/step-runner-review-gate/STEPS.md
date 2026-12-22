@@ -43,7 +43,7 @@ Input → output for the diff (gate step 3), the deterministic checks that run b
   - The reviews should use a different model family from the rewrite: `review_model` in `config.json` or `--review-model`. If they don't, the status file has a `refine: review model` warning.
 - **Input → output:** `refine/round_N/input_paper.tex` → `refine/round_N/final_refined_paper.tex` + `content_refinement_worklog.json`. Before anything else, copy the output to `final_refined_paper.orig_refine.tex` (gate step 2).
 - **Checks:**
-  - The formatting review really ran: the status file has no `refine: formatting review` error. If it failed (for example HTTP 413: the page images are shrunk to fit `BIZROUTER_MAX_REQUEST_MB`, 8 MB by default, but the real limit is unconfirmed), no formatting check was made and the PDF needs a look by eye.
+  - The formatting review really ran: the status file has no `refine: formatting review` error. If it failed (for example HTTP 413: the page images are shrunk to fit `PAPER_ORCHESTRA_LLM_MAX_REQUEST_MB`, 8 MB by default for BizRouter, but the real limit is unconfirmed), no formatting check was made and the PDF needs a look by eye.
   - Every equation added or changed against `CODE` (a prior term or a precision change the code does not have).
   - Added mechanisms and explanations ("because of out-of-memory", "the time includes …") need a source in the log; refine invents them.
   - Write the ledger with a verdict per addition (kept / corrected / reverted) to `refine/round_N/refine_review.md`.

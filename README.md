@@ -46,32 +46,29 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
     ADS_API_TOKEN=your_ads_api_token
     # LIT_SEARCH_BACKEND=ads   # or s2
 
-    # Optional: run all LLM calls through BizRouter (https://bizrouter.ai), an
-    # OpenAI-compatible gateway. When BIZROUTER_API_KEY is set it is used by default
-    # and no Gemini/Vertex/OpenAI keys are needed. Model names may be given as
-    # BizRouter ids (google/gemini-3.1-pro-preview, openai/gpt-5.5,
-    # anthropic/claude-opus-5.5, ...) or as plain Gemini names.
-    BIZROUTER_BASE_URL=https://api.bizrouter.ai/v1
-    BIZROUTER_API_KEY=your_bizrouter_api_key
-    # LLM_BACKEND=bizrouter    # or google
-    # BIZROUTER_SEARCH_MODEL=google/gemini-3.1-pro-preview:search   # model for literature search
-    # Notes: PDFs are sent as page images + extracted text (BizRouter does not accept
-    # PDF input for Gemini); Google Search grounding is replaced by BizRouter Search.
-    # Requests over BIZROUTER_MAX_REQUEST_MB (default 8) have their images re-encoded as
-    # JPEG and scaled down to fit; BizRouter answers larger bodies with HTTP 413.
-    # BIZROUTER_MAX_REQUEST_MB=8
-
-    # Optional: any other OpenAI-compatible gateway (OpenRouter, LiteLLM, vLLM, ...).
-    # Pick a name; its settings are <NAME>_*. Model names are passed through unchanged
-    # (map them with <NAME>_MODEL_ALIASES=gemini-3-flash=google/gemini-3-flash,...).
-    # LLM_BACKEND=openrouter
-    # OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-    # OPENROUTER_API_KEY=your_key
-    # How the literature step's web search is requested (default none: the step fails):
-    #   suffix:<s>   append to the model id      OPENROUTER_SEARCH=suffix::online
-    #   model:<id>   a dedicated search model    OPENROUTER_SEARCH=model:perplexity/sonar-pro
-    #   body:<json>  extra request fields        OPENROUTER_SEARCH=body:{"web_search_options":{}}
-    # OPENROUTER_MAX_REQUEST_MB=20   # no limit unless set; also _PDF_DPI, _PDF_MAX_PAGES
+    # Optional: run all LLM calls through an OpenAI-compatible gateway (BizRouter,
+    # OpenRouter, LiteLLM, vLLM, ...) instead of Google. No Gemini/Vertex/OpenAI keys
+    # are needed then; any model the gateway offers (Gemini, GPT, Claude, ...) can be used.
+    # PAPER_ORCHESTRA_LLM_BACKEND=openai-compatible   # google (default without a base URL),
+    #                                                 # openai-compatible (default with one),
+    #                                                 # or a preset: bizrouter
+    PAPER_ORCHESTRA_LLM_BASE_URL=https://gateway.example/v1   # a preset may supply it
+    PAPER_ORCHESTRA_LLM_API_KEY=your_gateway_api_key
+    # How the literature step's web search is requested (none: the step fails rather
+    # than running without search; the bizrouter preset defaults to
+    # model:google/gemini-3.1-pro-preview:search):
+    #   suffix:<s>   append to the model id     e.g. suffix::online (OpenRouter)
+    #   model:<id>   a dedicated search model   e.g. model:perplexity/sonar-pro
+    #   body:<json>  extra request fields       e.g. body:{"web_search_options":{}}
+    # PAPER_ORCHESTRA_LLM_SEARCH=suffix::online
+    # Model names are passed through unchanged; map pipeline names to gateway ids with
+    # PAPER_ORCHESTRA_LLM_MODEL_ALIASES=gemini-3-flash=google/gemini-3-flash,...
+    # (the bizrouter preset adds google/, openai/, anthropic/ prefixes itself).
+    # PDFs are sent as page images + extracted text (_PDF_DPI 100, _PDF_MAX_PAGES 40).
+    # Requests over PAPER_ORCHESTRA_LLM_MAX_REQUEST_MB have their images re-encoded as
+    # JPEG and scaled down to fit (no limit by default; 8 for bizrouter, which answers
+    # larger bodies with HTTP 413).
+    # PAPER_ORCHESTRA_LLM_MAX_REQUEST_MB=8
     # A gateway with other quirks (model names, parameters, image API) is a Provider
     # subclass registered in utils/llm_gateway.py (see BizRouterProvider).
 

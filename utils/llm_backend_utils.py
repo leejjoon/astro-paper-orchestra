@@ -36,7 +36,7 @@ from utils import llm_gateway
 def _use_openai_sdk(model_name: str) -> bool:
     """True when the call should go through the native OpenAI SDK path.
 
-    With an OpenAI-compatible gateway enabled (LLM_BACKEND), every model (Gemini,
+    With an OpenAI-compatible gateway enabled (PAPER_ORCHESTRA_LLM_BACKEND), every model (Gemini,
     GPT, Claude, ...) goes through the Gemini-style path, which the gateway serves.
     """
     if llm_gateway.active() is not None:

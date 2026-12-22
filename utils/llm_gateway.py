@@ -14,26 +14,29 @@
 # What differs between gateways lives in a Provider: model-name mapping, how web search
 # is requested, parameter quirks and the image request. Everything else is shared.
 #
-# Selecting a backend (.env):
-#   LLM_BACKEND=google         native google-genai (Gemini / Vertex AI)
-#   LLM_BACKEND=bizrouter      BizRouter preset (default when BIZROUTER_API_KEY is set)
-#   LLM_BACKEND=<name>         any other OpenAI-compatible gateway, configured by
-#                              <NAME>_BASE_URL, <NAME>_API_KEY and the optional
-#                              <NAME>_SEARCH, <NAME>_MAX_REQUEST_MB, <NAME>_PDF_DPI,
-#                              <NAME>_PDF_MAX_PAGES, <NAME>_MODEL_ALIASES
+# Configuration (.env); the same names whatever the gateway:
+#   PAPER_ORCHESTRA_LLM_BACKEND      google            native google-genai (Gemini / Vertex AI)
+#                                    openai-compatible any OpenAI-compatible gateway
+#                                    bizrouter         BizRouter preset (model-name prefixes, ...)
+#                                    default: openai-compatible when ..._BASE_URL is set, else google
+#   PAPER_ORCHESTRA_LLM_BASE_URL     the gateway's /v1 URL (a preset may supply it)
+#   PAPER_ORCHESTRA_LLM_API_KEY
+#   PAPER_ORCHESTRA_LLM_SEARCH       see SEARCH below (a preset may supply it)
+#   PAPER_ORCHESTRA_LLM_MAX_REQUEST_MB   shrink images to keep requests under this size
+#   PAPER_ORCHESTRA_LLM_PDF_DPI, PAPER_ORCHESTRA_LLM_PDF_MAX_PAGES   PDF page images (100, 40)
+#   PAPER_ORCHESTRA_LLM_MODEL_ALIASES    name=id,name=id: map pipeline model names to gateway ids
 #
-# SEARCH (<NAME>_SEARCH), used for calls that ask for Google Search grounding:
+# SEARCH, used for calls that ask for Google Search grounding:
 #   none (default)             fail: the literature step must not run ungrounded
 #   suffix:<s>                 append <s> to the model id      (e.g. suffix::online)
 #   model:<id>                 use a dedicated search model    (e.g. model:perplexity/sonar-pro)
 #   body:<json>                merge <json> into the request   (e.g. body:{"web_search_options":{}}
 #                                                               or body:{"plugins":[{"id":"web"}]})
-# To add a gateway with other quirks, subclass Provider and register it in PRESETS.
+# A gateway with other quirks is a Provider subclass registered in PRESETS.
 
 import base64
 import json
 import os
-import re
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,6 +46,15 @@ from google.genai import types  # type: ignore
 from openai import OpenAI  # type: ignore
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "../.env"))
+
+ENV_PREFIX = "PAPER_ORCHESTRA_LLM_"
+# Names read before the settings were vendor-agnostic; they now fail loudly.
+_RENAMED = {"BIZROUTER_BASE_URL": "PAPER_ORCHESTRA_LLM_BASE_URL",
+            "BIZROUTER_API_KEY": "PAPER_ORCHESTRA_LLM_API_KEY",
+            "BIZROUTER_SEARCH_MODEL": "PAPER_ORCHESTRA_LLM_SEARCH=model:<id>",
+            "BIZROUTER_MAX_REQUEST_MB": "PAPER_ORCHESTRA_LLM_MAX_REQUEST_MB",
+            "BIZROUTER_PDF_DPI": "PAPER_ORCHESTRA_LLM_PDF_DPI",
+            "BIZROUTER_PDF_MAX_PAGES": "PAPER_ORCHESTRA_LLM_PDF_MAX_PAGES"}
 
 MIN_IMAGE_SCALE = 0.4  # below this, page text is no longer legible: fail instead
 
@@ -97,7 +109,8 @@ class BodySearch(Search):
         return model
 
 
-def parse_search(spec: Optional[str], provider_name: str, env_var: str) -> Search:
+def parse_search(spec: Optional[str], provider_name: str,
+                 env_var: str = ENV_PREFIX + "SEARCH") -> Search:
     spec = (spec or "").strip()
     if not spec or spec == "none":
         return NoSearch(provider_name, env_var)
@@ -114,46 +127,41 @@ def parse_search(spec: Optional[str], provider_name: str, env_var: str) -> Searc
 # --------------------------------------------------------------------------- providers
 
 
-def _env_prefix(name: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "_", name.upper())
+def env(key: str) -> Optional[str]:
+    return os.environ.get(ENV_PREFIX + key)
 
 
 class Provider:
-    """An OpenAI-compatible gateway. Subclass to change model names, search or quirks."""
+    """An OpenAI-compatible gateway, configured by PAPER_ORCHESTRA_LLM_*.
 
-    display_name = "OpenAI-compatible gateway"
+    Subclass to change model names, search or other quirks; the class attributes
+    below are the defaults a subclass (preset) supplies.
+    """
+
+    name = "openai-compatible"
+    display_name = "the OpenAI-compatible gateway"
     default_base_url: Optional[str] = None
     default_search: Optional[str] = None
     default_max_request_mb: Optional[float] = None  # None: no limit
 
-    def __init__(self, name: str):
-        self.name = name
-        self.prefix = _env_prefix(name)
-        if type(self) is Provider:
-            self.display_name = name
-        self.api_key = self.env("API_KEY")
-        self.base_url = (self.env("BASE_URL") or self.default_base_url or "").rstrip("/")
+    def __init__(self):
+        backend = f"{ENV_PREFIX}BACKEND={self.name}"
+        self.api_key = env("API_KEY")
+        self.base_url = (env("BASE_URL") or self.default_base_url or "").rstrip("/")
         if not self.base_url:
-            raise ValueError(f"LLM_BACKEND={name} requires {self.prefix}_BASE_URL to be set.")
+            raise ValueError(f"{backend} requires {ENV_PREFIX}BASE_URL to be set.")
         if not self.api_key:
-            raise ValueError(f"LLM_BACKEND={name} requires {self.prefix}_API_KEY to be set.")
-        mb = self.env("MAX_REQUEST_MB")
+            raise ValueError(f"{backend} requires {ENV_PREFIX}API_KEY to be set.")
+        mb = env("MAX_REQUEST_MB")
         self.max_request_mb = float(mb) if mb else self.default_max_request_mb
-        self.pdf_dpi = int(self.env("PDF_DPI") or 100)
-        self.pdf_max_pages = int(self.env("PDF_MAX_PAGES") or 40)
+        self.pdf_dpi = int(env("PDF_DPI") or 100)
+        self.pdf_max_pages = int(env("PDF_MAX_PAGES") or 40)
         self.model_aliases = dict(
-            kv.split("=", 1) for kv in (self.env("MODEL_ALIASES") or "").split(",") if "=" in kv)
-        self.search = self.make_search()
+            kv.strip().split("=", 1) for kv in (env("MODEL_ALIASES") or "").split(",") if "=" in kv)
+        spec = env("SEARCH")
+        self.search = parse_search(self.default_search if spec is None else spec, self.display_name)
         self._client: Optional[OpenAI] = None
         self._lock = threading.Lock()
-
-    def env(self, key: str) -> Optional[str]:
-        return os.environ.get(f"{self.prefix}_{key}")
-
-    def make_search(self) -> Search:
-        spec = self.env("SEARCH")
-        return parse_search(self.default_search if spec is None else spec,
-                            self.display_name, f"{self.prefix}_SEARCH")
 
     def client(self) -> OpenAI:
         if self._client is None:
@@ -257,7 +265,7 @@ class Provider:
         max_bytes = int(self.max_request_mb * 1e6) if self.max_request_mb else None
         messages.append({"role": "user",
                          "content": fit_images(content, messages, max_bytes, self.display_name,
-                                               f"{self.prefix}_MAX_REQUEST_MB")})
+                                               ENV_PREFIX + "MAX_REQUEST_MB")})
         return messages
 
     def _part_to_openai(self, part: Any) -> List[Dict[str, Any]]:
@@ -290,30 +298,24 @@ class Provider:
 class BizRouterProvider(Provider):
     """BizRouter (https://bizrouter.ai): vendor-prefixed model ids, ':search' models."""
 
+    name = "bizrouter"
     display_name = "BizRouter"
     default_base_url = "https://api.bizrouter.ai/v1"
     # BizRouter rejects large request bodies with HTTP 413 ("Request body exceeds the permitted
     # size"). A ~8.2 MB request (26 PDF pages at 100 dpi plus the paper source) went through;
     # 32 MB of page-grid PNGs did not.
     default_max_request_mb = 8.0
-    # Gemini's native grounding tool is not available through BizRouter. In tests on an
-    # astronomy topic, gemini-3.1-pro with search returned far more ADS-verifiable titles
-    # (12/14) than gemini-3-flash (1/13) or perplexity/sonar-pro (6/10).
-    default_search_model = "google/gemini-3.1-pro-preview:search"
+    # Gemini's native grounding tool is not available through BizRouter; its ":search" models
+    # are used. In tests on an astronomy topic, gemini-3.1-pro with search returned far more
+    # ADS-verifiable titles (12/14) than gemini-3-flash (1/13) or perplexity/sonar-pro (6/10).
+    # suffix::search would search with the calling model instead.
+    default_search = "model:google/gemini-3.1-pro-preview:search"
 
     _ALIASES = {"gemini-3-pro-image-preview": "google/gemini-3-pro-image"}
 
-    def __init__(self, name: str = "bizrouter"):
-        super().__init__(name)
+    def __init__(self):
+        super().__init__()
         self._model_ids: Optional[set] = None
-
-    def make_search(self) -> Search:
-        if self.env("SEARCH") is not None:
-            return super().make_search()
-        # BIZROUTER_SEARCH_MODEL: a search model id, or "" for the calling model + ":search".
-        model = self.env("SEARCH_MODEL")
-        model = self.default_search_model if model is None else model.strip()
-        return ModelSearch(model) if model else SuffixSearch(":search")
 
     def _available_models(self) -> set:
         if self._model_ids is None:
@@ -360,8 +362,9 @@ class BizRouterProvider(Provider):
         return {"model": model, "prompt": prompt, "n": 1, "aspect_ratio": aspect_ratio}
 
 
-# Gateways with their own quirks. Any other LLM_BACKEND name gets the generic Provider.
-PRESETS = {"bizrouter": BizRouterProvider}
+# PAPER_ORCHESTRA_LLM_BACKEND values served by a gateway; "google" is not a gateway.
+PRESETS = {p.name: p for p in (Provider, BizRouterProvider)}
+GOOGLE = "google"
 
 
 # --------------------------------------------------------------------------- selection
@@ -372,12 +375,21 @@ _active_lock = threading.Lock()
 
 
 def backend_name() -> str:
-    default = "bizrouter" if os.environ.get("BIZROUTER_API_KEY") else "google"
-    return os.environ.get("LLM_BACKEND", default).strip().lower()
+    old = [k for k in _RENAMED if k in os.environ]
+    if old:
+        raise ValueError("These settings were renamed: "
+                         + ", ".join(f"{k} -> {_RENAMED[k]}" for k in old) + " (see README).")
+    name = (env("BACKEND") or "").strip().lower().replace("_", "-")
+    if not name:
+        name = Provider.name if env("BASE_URL") else GOOGLE
+    if name != GOOGLE and name not in PRESETS:
+        raise ValueError(f"{ENV_PREFIX}BACKEND={name}: expected one of "
+                         f"{', '.join([GOOGLE, *PRESETS])}.")
+    return name
 
 
 def make_provider(name: str) -> Provider:
-    return PRESETS.get(name, Provider)(name)
+    return PRESETS[name]()
 
 
 def active() -> Optional[Provider]:
@@ -387,13 +399,13 @@ def active() -> Optional[Provider]:
         with _active_lock:
             if not _active_resolved:
                 name = backend_name()
-                _active = None if name in ("google", "gemini", "vertex") else make_provider(name)
+                _active = None if name == GOOGLE else make_provider(name)
                 _active_resolved = True
     return _active
 
 
 def set_active(provider: Optional[Provider]) -> None:
-    """Use this provider (None: google-genai) instead of the one LLM_BACKEND names."""
+    """Use this provider (None: google-genai) instead of the configured one."""
     global _active, _active_resolved
     _active, _active_resolved = provider, True
 
