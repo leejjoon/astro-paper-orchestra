@@ -28,6 +28,7 @@ from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
 )
 from utils.gemini_utils import call_gemini_with_contents, parse_gemini_latex_results
+from utils.llm_gateway import SearchNotConfigured
 from utils.scholar_utils import (
     paper_title_search,
     ads_bibcode_lookup,
@@ -294,6 +295,8 @@ class HybridLiteratureAgent:
                             all_candidates_with_tasks.append(
                                 {"cand": cand_item, "task": task}
                             )
+                except SearchNotConfigured:
+                    raise
                 except Exception as exc:
                     step_problems.warning("literature: search",
                                           f"search failed for '{task['focus'][:40]}': {exc}")
@@ -440,6 +443,8 @@ class HybridLiteratureAgent:
                 if candidates:
                     return candidates
                 retry_count += 1
+            except SearchNotConfigured:
+                raise
             except Exception as e:
                 retry_count += 1
                 last_error = e

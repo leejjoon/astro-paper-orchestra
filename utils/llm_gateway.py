@@ -74,12 +74,16 @@ class Search:
         raise NotImplementedError
 
 
+class SearchNotConfigured(NonRetryableError):
+    """The selected gateway cannot perform a required literature search."""
+
+
 class NoSearch(Search):
     def __init__(self, provider_name: str, env_var: str):
         self.provider_name, self.env_var = provider_name, env_var
 
     def apply(self, model, kwargs):
-        raise NonRetryableError(
+        raise SearchNotConfigured(
             f"This call needs web search, but no search is configured for {self.provider_name}. "
             f"Set {self.env_var} (suffix:<s>, model:<id> or body:<json>).")
 

@@ -13,13 +13,15 @@ without one is an error, never a silent fallback to the abstract.
 """
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from utils import citecheck
+from citations import Corpus
+from citations.bibliography import bib_bibcodes, corpus_doc_id
+from citations.summaries import writer_notes
 
 
 def library_docs(keys: Iterable[str], bib_text: str) -> Dict[str, Optional[str]]:
     """citation key -> corpus doc_id (None when the bib entry has no ADS bibcode)."""
-    bib = citecheck.bib_bibcodes(bib_text)
-    return {k: citecheck.corpus_doc_id(bib.get(k)) for k in keys}
+    bib = bib_bibcodes(bib_text)
+    return {k: corpus_doc_id(bib.get(k)) for k in keys}
 
 
 def body_keys(outline: Dict, must_cite_text: str, docs: Dict[str, Optional[str]]) -> Set[str]:
@@ -33,14 +35,14 @@ def body_keys(outline: Dict, must_cite_text: str, docs: Dict[str, Optional[str]]
     for line in must_cite_text.splitlines():
         parts = [p.strip() for p in line.split("|")]
         if len(parts) >= 2 and not line.lstrip().startswith("#"):
-            d = citecheck.corpus_doc_id(parts[0])
+            d = corpus_doc_id(parts[0])
             if d in by_doc:
                 keys.add(by_doc[d])
     return keys
 
 
 def build(citation_map: Dict, bib_text: str, outline: Dict, must_cite_text: str,
-          corpus: "citecheck.Corpus", max_passages: int = 8) -> Tuple[Dict[str, Dict], List[str], Set[str]]:
+          corpus: "Corpus", max_passages: int = 8) -> Tuple[Dict[str, Dict], List[str], Set[str]]:
     """({key: {"fulltext": bool, "notes": dict|None}}, body keys lacking a claim-free summary,
     body keys)."""
     docs = library_docs(citation_map.keys(), bib_text)
@@ -50,7 +52,7 @@ def build(citation_map: Dict, bib_text: str, outline: Dict, must_cite_text: str,
         full = bool(d and corpus.has(d))
         notes = None
         if full and k in body:
-            notes = citecheck.writer_notes(corpus, d, max_passages=max_passages)
+            notes = writer_notes(corpus, d, max_passages=max_passages)
             if notes is None:
                 missing.append(k)
         out[k] = {"fulltext": full, "notes": notes}

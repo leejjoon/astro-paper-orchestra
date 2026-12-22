@@ -25,6 +25,8 @@ from urllib.parse import urljoin
 
 import requests
 
+from citations.bibliography import bib_papers, corpus_doc_id as safe_bibcode
+
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
     "Accept": "text/html,application/xhtml+xml,application/pdf,application/epub+zip;q=0.9,*/*;q=0.8",
@@ -36,10 +38,6 @@ OVERLAY_DOI_PREFIXES = ("10.33232/",)
 GATEWAY = "https://ui.adsabs.harvard.edu/link_gateway/{bibcode}/PUB_PDF"
 MIN_BYTES = 20_000
 SLEEP = 1.5
-
-
-def safe_bibcode(bibcode: str) -> str:
-    return bibcode.replace("&", "+")
 
 
 def _is_pdf(data: bytes) -> bool:
@@ -181,26 +179,6 @@ def cited_papers(tex: str, bib_text: str) -> List[Dict]:
     for group in re.findall(r"\\cite\w*(?:\[[^\]]*\])*\{([^}]*)\}", tex):
         keys.update(k.strip() for k in group.split(",") if k.strip())
     return bib_papers(keys, bib_text)
-
-
-def bib_papers(keys, bib_text: str) -> List[Dict]:
-    """[{key, bibcode, doi}] for the given keys, from ADS-exported BibTeX."""
-    entries = {}
-    for e in re.split(r"\n(?=@)", bib_text):
-        m = re.match(r"@\w+\{([^,]+),", e.strip())
-        if m:
-            entries[m.group(1).strip()] = e
-    out = []
-    for k in sorted(keys):
-        e = entries.get(k, "")
-        doi_field = re.search(r"\bdoi\s*=\s*[{\"]([^}\"]+)", e, re.I)
-        dois = re.findall(r"10\.\d{4,9}/.+?(?=\s*,|\s|10\.\d{4,9}/|$)", doi_field.group(1)) if doi_field else []
-        ads = re.search(r"adsurl\s*=\s*[{\"][^}\"]*/abs/([^}\"/]+)", e, re.I)
-        bibcode = ads.group(1).replace("%26", "&") if ads else (
-            "doi-" + dois[0].replace("/", "_") if dois else None)  # no ADS record: DOI-based id
-        out.append({"key": k, "bibcode": bibcode,
-                    "doi": dois[0] if dois else None})
-    return out
 
 
 def wanted_list(papers: List[Dict], manifest: Dict[str, Dict], has_fulltext, citation_map: Dict) -> List[Dict]:

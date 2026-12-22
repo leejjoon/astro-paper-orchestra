@@ -189,6 +189,63 @@ full text are marked "Full text: NOT AVAILABLE". The writer prompt grows about 4
 
 `templates/aastex7` is an AAS journals (AASTeX v7.0.1) template with astronomy-specific writing guidelines. `templates/openjournal` is the same for The Open Journal of Astrophysics (`openjournal.cls`, with `aasjournalmacros.sty` so ADS BibTeX journal macros resolve, and `aasjournal.bst`).
 
+### Using the pipeline from Python
+
+Existing work directories, CLI flags and report formats still work. After `init`, edit
+`latex_writeup/template.tex` before the first literature run. That run saves the unfilled
+input in `template_skeleton.tex`. Later literature runs start from the skeleton and back
+up the current template and bibliography under `history/` before replacing them.
+
+The `pipeline` package separates workspace management, drafting, figures, refinement
+and verification. Use `run_step` for the same status logs and exit codes as the CLI.
+Run one step at a time in a process because the agents share a problem recorder.
+
+```python
+from pipeline import Workspace
+from pipeline.refinement import refine
+from pipeline.runner import run_step
+
+work = Workspace.open("work/paper1")
+code = run_step(work, "refine", refine, rounds=1)
+if code:
+    raise RuntimeError("Review the step status in the workspace logs")
+print(work.latest_draft())
+```
+
+### Checking an independent LaTeX manuscript
+
+The `citations` package needs an indexed Papertrail corpus and a callable that accepts
+a prompt and returns the model's parsed JSON dictionary. The following example uses
+the repository's model configuration. You can supply your own callable instead.
+
+```python
+from pathlib import Path
+from citations import CitationChecker, Corpus
+from utils.llm_backend_utils import call_llm_with_text_prompt
+
+model = "google/gemini-3.1-pro-preview"
+
+def ask(prompt):
+    return call_llm_with_text_prompt(
+        prompt, model, generation_configs={"temperature": 0.0},
+        check_parsed_response_not_none=False,
+    ).get("parsed_response")
+
+with Corpus("refs_corpus") as corpus:
+    checker = CitationChecker(corpus, ask, model, "citecheck_cache.json")
+    result = checker.check(Path("draft.tex").read_text(), Path("references.bib").read_text())
+    counts = result.write_report("draft_citecheck.md", tex_path="draft.tex")
+    print(counts)
+```
+
+This writes Markdown and JSON locally. Python checks default to `mode="full"`.
+The CLI defaults to `--mode auto`. A full check can reuse verified full reads,
+including escalated reads. It rereads excerpt-only verdicts and old cache entries
+for repeated identical citation commands on one line. Use `fresh=True` or `--fresh`
+to bypass all cached verdicts.
+
+Run the offline suite from the repository root with `python -m unittest discover -s tests`.
+
 ### Interactive Demo
 
 We provide an interactive Streamlit demo for the paper generation pipeline. For instructions on how to run and use it, please refer to the [README.md](frontend/README.md) in the `frontend` directory.
