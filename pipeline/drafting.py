@@ -98,20 +98,24 @@ def outline(work: Workspace, *, model=None):
     from google.genai import types  # noqa: F401  (ensures dependency is importable)
 
     from methods.agents.outline_agent import OutlineAgent
+    from methods.claims import InvalidClaimLinks
 
     cfg = work.load_config()
     model = model or cfg["writer_model"]
     backup(work, "outline", [work.outline])
 
     t0 = time.time()
-    OutlineAgent(model_name=model, cutoff_date=cfg["research_cutoff"]).run(
-        idea_file=work.idea,
-        experimental_log_file=work.log,
-        latex_template_file=work.input_template(),
-        conference_guidelines_file=work.guidelines,
-        output_filepath=work.outline,
-        figures_info_file=work.figures_info,
-    )
+    try:
+        OutlineAgent(model_name=model, cutoff_date=cfg["research_cutoff"]).run(
+            idea_file=work.idea,
+            experimental_log_file=work.log,
+            latex_template_file=work.input_template(),
+            conference_guidelines_file=work.guidelines,
+            output_filepath=work.outline,
+            figures_info_file=work.figures_info,
+        )
+    except InvalidClaimLinks as exc:
+        raise WorkspaceError(str(exc)) from exc
     work.mark("outline", model=model)
     report(t0, [work.outline])
     print(

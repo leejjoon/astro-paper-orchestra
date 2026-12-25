@@ -57,6 +57,22 @@ For each new plot set plot_type to "plot" or "diagram" and data_source to exactl
       "bridge_to_our_method":"connection to the study"}]}
   },
   "section_plan": [{"section_title":"template title", "subsections":[{"subsection_title":"topic",
-    "content_bullets":["specific writing instruction"], "citation_hints":["search target"]}]}]
+    "content_bullets":["specific writing instruction"],
+    "claim_links":[{"kind":"source","evidence_ids":["copy a supplied ID"]}], "citation_hints":["search target"]}]}]
 }
+"""
+
+CLAIM_INSTRUCTIONS = """
+Use the supplied evidence index. For each subsection add claim_links in exactly the
+same order and count as content_bullets. Each link has kind and evidence_ids.
+- source: give the precise IDs supporting that bullet. Use p- for a passage, m- for
+  each indexed measurement, and f- for a figure cited by filename. Copy IDs exactly.
+  Preserve measurement spelling and write 'value unit for method' or 'method: value unit'.
+- derived: cite the inputs and explain the calculation explicitly in the bullet.
+- question: ask the author a direct question ending in '?'. Only a question may
+  have an empty evidence_ids array. Do not fill gaps with plausible assumptions.
+Keep IDs in claim_links only. Do not infer instrument properties, noise, sampling,
+calibration, error bars, or absence of effects from silence. Phrase literature gaps
+as search questions in intro_related_work_plan. Keep research plans free of results.
+Respect the requested bullet limit across all subsections of each section.
 """

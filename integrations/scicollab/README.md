@@ -112,7 +112,7 @@ Use a Python environment with the matching SDK, pytest and pytest-asyncio.
 Use only a local development cluster with the host's test configuration.
 
 ```bash
-export PAPER_ORCHESTRA_REVISION="$(cat integrations/scicollab/*.py integrations/scicollab/capabilities/*.py utils/factcheck.py methods/materials.py methods/outline.py methods/outline_review.py methods/prompts/astronomy_outline.py methods/prompts/outline_agent.py utils/prompt_utils.py | sha256sum | cut -d' ' -f1)"
+export PAPER_ORCHESTRA_REVISION="$(cat integrations/scicollab/*.py integrations/scicollab/capabilities/*.py utils/factcheck.py methods/claims.py methods/evidence.py methods/materials.py methods/outline.py methods/outline_review.py methods/prompts/astronomy_outline.py methods/prompts/outline_agent.py utils/prompt_utils.py | sha256sum | cut -d' ' -f1)"
 unset SCICOLLAB_TEST_PROVIDER_DIR
 SCICOLLAB_TEST_K3S=1 PYTHONPATH="${SCICOLLAB_TESTS:?}:${PYTHONPATH:-}" \
   python -B -m pytest -q -p conftest -p test_k3s_single_task \

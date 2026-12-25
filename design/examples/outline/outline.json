@@ -4,7 +4,11 @@
     "introduction_strategy": {
       "hook_hypothesis": "Sky residuals can obscure faint spectral features.",
       "problem_gap_hypothesis": "Constant subtraction may leave gradients in a simulated field.",
-      "search_directions": ["Sky background in faint object spectroscopy", "Sky subtraction reviews", "Gradient estimation for spectra"]
+      "search_directions": [
+        "Sky background in faint object spectroscopy",
+        "Sky subtraction reviews",
+        "Gradient estimation for spectra"
+      ]
     },
     "related_work_strategy": {
       "overview": "Compare assumptions behind the two sky estimators.",
@@ -14,7 +18,9 @@
           "methodology_cluster": "Constant sky estimates",
           "sota_investigation_mission": "Find studies of constant sky estimates.",
           "limitation_hypothesis": "A single level may miss gradients.",
-          "limitation_search_queries": ["sky background gradient residuals"],
+          "limitation_search_queries": [
+            "sky background gradient residuals"
+          ],
           "bridge_to_our_method": "Compare with a linear fit."
         },
         {
@@ -22,7 +28,9 @@
           "methodology_cluster": "Linear fits",
           "sota_investigation_mission": "Look for fits to empty pixels.",
           "limitation_hypothesis": "Sparse sky coverage may bias a fit.",
-          "limitation_search_queries": ["sky fitting sparse pixels spectroscopy"],
+          "limitation_search_queries": [
+            "sky fitting sparse pixels spectroscopy"
+          ],
           "bridge_to_our_method": "State the simulation's coverage limitations."
         }
       ]
@@ -32,13 +40,51 @@
     {
       "section_title": "Methods",
       "subsections": [
-        {"subsection_title":"Estimators", "content_bullets":["Compare constant and linear subtraction from idea.md."], "citation_hints":[]}
+        {
+          "subsection_title": "Estimators",
+          "content_bullets": [
+            "Compare constant and linear subtraction from idea.md."
+          ],
+          "citation_hints": [],
+          "claim_links": [
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-72baae1d49d9"
+              ]
+            }
+          ]
+        }
       ]
     },
     {
       "section_title": "Results",
       "subsections": [
-        {"subsection_title":"Residuals", "content_bullets":["Use residuals.pdf to report median absolute residuals for 12 synthetic spectra, 4 counts for constant subtraction and 2 counts for a linear fit.", "Limit conclusions to synthetic spectra."], "citation_hints":[]}
+        {
+          "subsection_title": "Residuals",
+          "content_bullets": [
+            "Use residuals.pdf to report median absolute residuals for 12 synthetic spectra, 4 counts for constant subtraction and 2 counts for a linear fit.",
+            "Limit conclusions to synthetic spectra."
+          ],
+          "citation_hints": [],
+          "claim_links": [
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-036d041dcb70",
+                "m-1069f8869aad",
+                "m-373528280395",
+                "f-f0a690d3d1f0"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-72baae1d49d9"
+              ]
+            }
+          ]
+        }
       ]
     }
   ]

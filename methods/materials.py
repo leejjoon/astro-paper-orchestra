@@ -1,38 +1,14 @@
 """Offline, source-linked inventory of manuscript inputs. No inference or file access."""
 
 import re
-from decimal import Decimal, InvalidOperation
 
-from utils.factcheck import _normalize_source
+from methods.evidence import index_evidence, quantities
 
-# Retain signs and small measurements. Values such as inventory IDs, equation
-# numbers, list markers and figure filenames should not satisfy a measurement.
-FILE = re.compile(r"(?<![\w.-])[\w.-]+\.(?:pdf|jpg|jpeg|png|eps|svg)(?![\w-])", re.IGNORECASE)
-REFERENCE = re.compile(r"\b(eq(?:uation)?|fig(?:ure)?)\.?[\s~]*\(?(\d+[a-z]?)\)?", re.IGNORECASE)
-NUMBER = re.compile(
-    r"(?<![\w.])[-+]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?(?![\d_])"
-)
 UNCERTAINTY = re.compile(
     r"±|\\pm\b|\+/-|\b(?:uncertaint\w*|error bars?|standard errors?|confidence intervals?|upper limits?)\b",
     re.IGNORECASE,
 )
 TODO = re.compile(r"\b(?:TODO|TBD|FIXME|unknown|missing)\b|\?\?", re.IGNORECASE)
-
-
-def quantities(text):
-    """Yield (exact numeric value, normalized spelling) for literal comparisons."""
-    text = FILE.sub(" ", REFERENCE.sub(" ", text))
-    text = re.sub(r"(?m)^\s*\d+[.)]\s+", "", text)
-    text = re.sub(r"\\(?:cite[pt]?|ref|eqref|label)\{[^{}]*\}", "", text)
-    text = text.replace(r"\times", "×").replace(r"\pm", " ± ")
-    text = _normalize_source(text.replace("±", " ± ").replace("+/-", " ± "))
-    for match in NUMBER.finditer(text):
-        token = match.group()
-        try:
-            value = Decimal(token.replace(",", ""))
-        except InvalidOperation:
-            continue
-        yield value, token
 
 
 def required_references(must_cite, must_cite_bib):
@@ -123,6 +99,7 @@ def inventory(
             "Are uncertainty estimates or upper limits available? Document any limitations."
         )
     figures = [{"name": f["name"], "caption": f.get("caption", "")} for f in user_figures]
+    measurements = index_evidence(passages, figures, log_name)
     for figure in figures:
         if not figure["caption"].strip():
             questions.append(f"Supply a caption for {figure['name']}.")
@@ -132,6 +109,7 @@ def inventory(
     return {
         "schemaVersion": 1,
         "passages": passages,
+        "measurements": measurements,
         "figures": figures,
         "requiredReferences": refs,
         "questions": questions,
@@ -154,6 +132,7 @@ def render_inventory(report):
         lines.extend("    " + line for line in question.splitlines())
     for title, entries in (
         ("Source passages", report["passages"]),
+        ("Measurements", report["measurements"]),
         ("Author figures", report["figures"]),
         ("Required references", report["requiredReferences"]),
     ):
@@ -162,15 +141,23 @@ def render_inventory(report):
             lines.append("None supplied.")
         for item in entries:
             if "text" in item:
-                lines.append(f"    {item['source']} L{item['line']} [{', '.join(item['tags'])}]")
+                lines.append(
+                    f"    {item['source']} L{item['line']} {item['id']} [{', '.join(item['tags'])}]"
+                )
                 if item["heading"]:
                     lines.append("    " + item["heading"])
                 lines.append("    " + item["text"])
                 if item["numbers"]:
                     lines.append("    Numeric values  " + ", ".join(item["numbers"]))
+            elif "value" in item:
+                lines.append(f"    {item['source']} L{item['line']} {item['id']}")
+                lines.append(
+                    f"    {item['quantity']}  |  {item['method']}  |  {item['value']} {item['unit']}"
+                )
             elif "caption" in item:
                 lines.extend(
-                    "    " + line for line in (item["name"] + "  " + item["caption"]).splitlines()
+                    "    " + line
+                    for line in (item["id"] + "  " + item["name"] + "  " + item["caption"]).splitlines()
                 )
             else:
                 lines.append(

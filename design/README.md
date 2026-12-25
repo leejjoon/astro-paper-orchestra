@@ -49,6 +49,8 @@ PYTHON_DOTENV_DISABLED=1 python -B -m unittest discover -s tests -b
 Factcheck, materials inventory and outline generation run as separate workers.
 The outline worker publishes a candidate. Author review and the operation
 that advances the approved revision remain separate integration work.
+Use the [claim review guide](07-outline-evidence.md) to prepare measurement
+tables, inspect individual evidence links and review corrected inputs.
 An outline can match every reported number while inventing observing conditions
 or attributing a measurement to the wrong method. Check the claims against
 source passages before approving a candidate.

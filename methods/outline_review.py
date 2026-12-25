@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 
-from methods.materials import FILE, REFERENCE, quantities
+from methods.evidence import FILE, REFERENCE, quantities
 
 NOVELTY = re.compile(
     r"\b(?:first (?:ever |systematic )?(?:study|comparison|detection|measurement|demonstration)|"
@@ -147,6 +147,12 @@ def evidence_warnings(
     for i, part in enumerate([related, *related.get("subsections", [])]):
         if any(
             NOVELTY.search(part.get(field, ""))
-            for field in ("overview", "limitation_hypothesis", "bridge_to_our_method")
+            for field in (
+                "overview",
+                "limitation_hypothesis",
+                "bridge_to_our_method",
+                "sota_investigation_mission",
+                "methodology_cluster",
+            )
         ):
             yield f"outline: related work {i}", "Verify the novelty claim against the literature."

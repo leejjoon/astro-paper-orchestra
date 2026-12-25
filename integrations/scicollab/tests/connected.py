@@ -469,8 +469,12 @@ async def test_connected_outline(
             oid = bundle["outlineId"]
             assert parents == [sid, oid, cid] and bundle["candidateId"] == cid
             plan, parents = await download_artifact(user, blobs, rid, oid)
-            assert parents == ids and valid_outline(json.loads(plan))
+            assert parents == ids and valid_outline(json.loads(plan), bundle["evidence"])
             if fake:
+                assert {row["value"] for row in bundle["evidence"].values() if "value" in row} == {
+                    "4",
+                    "2",
+                }
                 assert json.loads(plan) == json.loads(fake.content)
             child, parents = await download_artifact(user, blobs, rid, cid)
             assert parents == [sid, oid]
@@ -582,6 +586,10 @@ async def test_connected_materials(identities, workspace, admin, worker_identity
             report = json.loads(data)
             assert report["requiredReferences"][0]["key"] == "requiredkey"
             assert report["passages"][-1]["numbers"] == ["12", "4", "2"]
+            assert [row["value"] for row in report["measurements"]] == ["4", "2"]
+            for row in report["measurements"]:
+                assert row["id"].encode() in markdown
+                assert row["passageId"] == report["passages"][-1]["id"]
             assert run["resultSummary"] == {
                 "bundleArtifactId": bid,
                 "questionCount": len(report["questions"]),

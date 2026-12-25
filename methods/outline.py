@@ -14,9 +14,13 @@
 
 """Shared outline instructions and review checks. No model client or filesystem I/O."""
 
+import json
 import os
 import re
 
+from methods.claims import claim_warnings
+from methods.evidence import evidence_index
+from methods.materials import inventory
 from methods.outline_review import (
     body_headings,
     bullets,
@@ -24,7 +28,11 @@ from methods.outline_review import (
     reviewable_sections,
     section_warnings,
 )
-from methods.prompts.astronomy_outline import ASTRONOMY, LOCAL_FORMAT
+from methods.prompts.astronomy_outline import (
+    ASTRONOMY,
+    CLAIM_INSTRUCTIONS,
+    LOCAL_FORMAT,
+)
 from methods.prompts.outline_agent import (
     outline_agent_system_prompt,
     structured_outline_prompt,
@@ -43,7 +51,15 @@ def astronomy_template(template, guidelines):
 
 
 def outline_parts(
-    *, idea, experimental_log, template, guidelines, cutoff_date, user_figures, structured=False
+    *,
+    idea,
+    experimental_log,
+    template,
+    guidelines,
+    cutoff_date,
+    user_figures,
+    structured=False,
+    records=None,
 ):
     """Return the instructions followed by the manuscript material in CLI order."""
     prompt = structured_outline_prompt if structured else outline_agent_system_prompt
@@ -64,6 +80,10 @@ def outline_parts(
         headings = body_headings(template)
         if headings:
             instructions += f" The template has {len(headings)} body sections. Do not merge them."
+    if structured or astronomy:
+        instructions += CLAIM_INSTRUCTIONS
+        if records is None:
+            records = inventory(idea=idea, experimental_log=experimental_log, user_figures=user_figures)
     parts = [
         instructions,
         "'idea.md':\n" + idea,
@@ -73,6 +93,11 @@ def outline_parts(
     ]
     if user_figures:
         parts.append(user_figures_prompt(user_figures))
+    if structured or astronomy:
+        parts.append(
+            "Evidence index (source lines start at 1)\n"
+            + json.dumps(evidence_index(records), ensure_ascii=False, separators=(",", ":"))
+        )
     return parts
 
 
@@ -139,6 +164,7 @@ def review_warnings(
     allow_stems=False,
     check_files=True,
     log_name="experimental_log.md",
+    records=None,
 ):
     if not reviewable_sections(plan):
         yield (
@@ -151,3 +177,11 @@ def review_warnings(
     yield from evidence_warnings(
         plan, figures, idea, experimental_log, check_files=check_files, log_name=log_name
     )
+    if records is not None or any(
+        "claim_links" in sub for section in plan["section_plan"] for sub in section["subsections"]
+    ):
+        if records is None:
+            records = inventory(
+                idea=idea, experimental_log=experimental_log, user_figures=figures, log_name=log_name
+            )
+        yield from claim_warnings(plan, records)

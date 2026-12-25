@@ -4,6 +4,8 @@ import re
 
 from jsonschema import Draft202012Validator
 
+from methods.claims import valid_links
+
 
 def record(**fields):
     return {
@@ -63,6 +65,9 @@ OUTLINE_SCHEMA = record(
                 record(
                     subsection_title=TEXT,
                     content_bullets=array(TEXT),
+                    claim_links=array(
+                        record(kind=choices("source", "derived", "question"), evidence_ids=array(TEXT))
+                    ),
                     citation_hints=array(TEXT),
                 )
             ),
@@ -72,7 +77,7 @@ OUTLINE_SCHEMA = record(
 _VALIDATOR = Draft202012Validator(OUTLINE_SCHEMA)
 
 
-def valid_outline(value) -> bool:
+def valid_outline(value, index=None) -> bool:
     """Also enforce constraints outside the gateway's JSON Schema subset."""
 
     def populated(item):
@@ -81,11 +86,13 @@ def valid_outline(value) -> bool:
         if isinstance(item, list):
             return bool(item) and all(populated(x) for x in item)
         return all(
-            (k in {"plotting_plan", "citation_hints"} and v == []) or populated(v)
+            (k in {"plotting_plan", "citation_hints", "evidence_ids"} and v == []) or populated(v)
             for k, v in item.items()
         )
 
     if not _VALIDATOR.is_valid(value) or not populated(value):
+        return False
+    if not valid_links(value, index):
         return False
     # The local plotting step uses figure IDs in filenames.
     names = [p["figure_id"] for p in value["plotting_plan"]]

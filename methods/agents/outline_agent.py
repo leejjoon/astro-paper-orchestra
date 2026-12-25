@@ -17,12 +17,16 @@ import os
 
 from google.genai import types  # type: ignore
 
+from methods.claims import InvalidClaimLinks, valid_links
+from methods.evidence import evidence_index
+from methods.materials import inventory
 from methods.outline import (
     astronomy_template,
     figure_warnings,
     outline_parts,
     review_warnings,
 )
+from methods.outline_review import reviewable_sections
 from utils import step_problems
 from utils.common_utils import load_md_file
 from utils.gemini_utils import call_gemini_with_contents
@@ -49,7 +53,17 @@ class OutlineAgent:
             "template": load_md_file(latex_template_file),
         }
         guidelines = load_md_file(conference_guidelines_file)
+        records = None
+        if astronomy_template(materials["template"], guidelines):
+            records = inventory(
+                idea=materials["idea"],
+                experimental_log=materials["experimental_log"],
+                user_figures=user_figures,
+                idea_name=os.path.basename(idea_file),
+                log_name=os.path.basename(experimental_log_file),
+            )
         parts = outline_parts(
+            records=records,
             **materials,
             guidelines=guidelines,
             cutoff_date=self.cutoff_date,
@@ -61,13 +75,18 @@ class OutlineAgent:
             model_name=self.model_name,
         )
         json_result = response_dict["parsed_response"]
+        if records is not None and (
+            not reviewable_sections(json_result) or not valid_links(json_result, evidence_index(records))
+        ):
+            raise InvalidClaimLinks("Missing or invalid outline evidence links. No outline was written.")
         if isinstance(json_result, dict):
             for where, message in review_warnings(
                 json_result,
                 user_figures,
                 **materials,
                 log_name=os.path.basename(experimental_log_file),
-                allow_stems=not astronomy_template(materials["template"], guidelines),
+                records=records,
+                allow_stems=records is None,
                 check_files=bool(figures_info_file and os.path.isfile(figures_info_file)),
             ):
                 step_problems.warning(where, message)

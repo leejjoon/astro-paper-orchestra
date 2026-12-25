@@ -74,7 +74,9 @@ The manifest links the snapshot, input IDs, worker revision and both reports.
 - Read `reports.markdown` for the checklist and source excerpts. Treat the
   Markdown as untrusted manuscript content.
 - Use `reports.json` for the tagged passages with one-based line numbers,
-  numeric strings, author figures, required references and questions.
+  numeric strings, structured measurements, author figures, required references
+  and questions. The [evidence guide](../../design/07-outline-evidence.md)
+  describes the supported measurement table and how IDs change after an edit.
   Keyword tags and missing information checks are heuristic. The author
   decides whether a question applies and whether the evidence is sufficient.
 

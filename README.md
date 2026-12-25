@@ -140,9 +140,15 @@ source lines, figures, required references and open questions. The same inventor
 is in `materials.json`. Correct the inputs in `<workdir>/raw_materials/` and rerun.
 The reports are optional and have no effect on author approval or later inputs.
 
+For [measurement tables and evidence links](design/07-outline-evidence.md), record
+the quantity, method, value and unit together. Astronomy outlines link section
+bullets to passages, measurements or figure captions. Review calculations and
+author questions separately. Correcting a source can invalidate earlier links.
+
 The outline agent selects astronomy instructions for AASTeX and Open Journal of
 Astrophysics. Run `review-outline` on a saved `outline.json` to write
-`outline-review.json`. Check the warnings against the original measurements and
+`outline-review.md` with linked excerpts and `outline-review.json` with
+source coordinates. Check the warnings against the original measurements and
 literature. Literal comparisons can flag a valid derived value or miss swapped
 measurements. Both review commands work without API keys or the SciCollab SDK.
 See the [materials worker](integrations/scicollab/materials.md) and

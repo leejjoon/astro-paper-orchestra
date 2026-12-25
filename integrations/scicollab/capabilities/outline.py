@@ -10,6 +10,8 @@ from scicollab.worker_sdk import (
 )
 from temporalio.exceptions import ApplicationError
 
+from methods.evidence import evidence_index
+from methods.materials import inventory
 from methods.outline import outline_parts, review_warnings
 
 from ..artifacts import artifact_errors, invalid, read_materials
@@ -22,14 +24,21 @@ MAX_TOKENS = 8192
 
 async def prepare(ctx):
     snapshot, ids, figures, materials = await read_materials(ctx, for_outline=True)
+    records = inventory(
+        idea=materials["idea"], experimental_log=materials["experimental_log"], user_figures=figures
+    )
     instructions, *parts = outline_parts(
-        **materials, cutoff_date=ctx.inputs.research_cutoff, user_figures=figures, structured=True
+        records=records,
+        **materials,
+        cutoff_date=ctx.inputs.research_cutoff,
+        user_figures=figures,
+        structured=True,
     )
     source = "\n\n".join(parts)
     if len(source) > 65536:
         raise invalid("Outline materials exceed the gateway message limit.")
     messages = [{"role": "system", "content": instructions}, {"role": "user", "content": source}]
-    return snapshot, ids, figures, materials, messages
+    return snapshot, ids, figures, materials, records, messages
 
 
 class Outline(BaseCapability[OutlineInput, OutlineOutput]):
@@ -53,11 +62,12 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
             return await self._run(ctx)
 
     async def _run(self, ctx):
-        snapshot, inputs, figures, materials, messages = await prepare(ctx)
+        snapshot, inputs, figures, materials, records, messages = await prepare(ctx)
         result = await ctx.llm.generate(
             call_id=CALL_ID, messages=messages, max_tokens=MAX_TOKENS, response_schema=OUTLINE_SCHEMA
         )
-        if not valid_outline(result.structured):
+        index = evidence_index(records)
+        if not valid_outline(result.structured, index):
             raise ApplicationError("Invalid outline plan.", non_retryable=True)
 
         plan = await ctx.artifacts.put_json(
@@ -84,11 +94,13 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
                 "callId": CALL_ID,
                 "maxTokens": MAX_TOKENS,
                 "usage": result.model_dump(by_alias=True, exclude={"text", "structured"}),
+                "evidence": index,
                 "warnings": [
                     {"where": where, "message": message}
                     for where, message in review_warnings(
                         result.structured,
                         figures,
+                        records=records,
                         template=materials["template"],
                         idea=materials["idea"],
                         experimental_log=materials["experimental_log"],

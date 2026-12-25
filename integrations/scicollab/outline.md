@@ -61,7 +61,7 @@ The optional `figuresInfo` references a JSON list in the CLI's figure index form
 Only names and captions of author figures enter the prompt. No images, generated
 entries or verification notes are sent. Use UTF-8, a maximum of 16 KiB for the
 snapshot, 64 KiB per material, 128 KiB overall and 65,536 characters for the
-combined user message including labels. The model must also accommodate the
+combined user message including labels and the evidence index. The model must also accommodate the
 instructions, schema and output allowance of 8,192 tokens.
 
 Send `POST /api/v1/workspaces/{workspaceId}/runs` with a saved idempotency key.
@@ -97,7 +97,13 @@ limit, provider usage, cost and review warnings. The run summary contains only a
 
 AASTeX and Open Journal of Astrophysics use [astronomy instructions](../../methods/prompts/astronomy_outline.py)
 for sample selection, observations versus simulations, calibration, uncertainty,
-upper limits and figure interpretation. The shared checks cover these areas.
+upper limits and figure interpretation. Each hosted section bullet has a matching `claim_links` entry. The worker
+reconstructs the index from the current sources and rejects unknown or
+incomplete links before publication. Look up IDs in `manifest.json` under
+`evidence`. See the [claim review guide](../../design/07-outline-evidence.md)
+for measurements, calculations and open author questions.
+
+The shared checks cover these areas.
 
 - Compare the body against plain TeX headings and the abstract environment.
   Look for omitted, extra, repeated or reordered sections. Macros are not expanded.

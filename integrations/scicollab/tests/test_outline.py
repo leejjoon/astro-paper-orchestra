@@ -120,6 +120,7 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
                 {"source": "plotting_agent", "name": "secret.png"},
             ]
         ).encode()
+        self.remove_figure_link()
         result = await self.execute()
         self.assertNotIn("secret", str(t.generate.await_args.args[1]))
         warnings = json.loads(t.artifacts[result["bundleArtifactId"]])["warnings"]
@@ -136,7 +137,13 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(warning["message"], "Check missing or renamed template sections: Methods")
         self.assertIn("2 body sections", t.generate.await_args.args[1]["messages"][0]["content"])
 
+    def remove_figure_link(self):
+        results = self.result.structured["section_plan"][1]["subsections"][0]
+        ids = results["claim_links"][0]["evidence_ids"]
+        ids[:] = [key for key in ids if not key.startswith("f-")]
+
     async def test_optional_figures_and_deterministic_request(self):
+        self.remove_figure_link()
         del self.base["materials"]["figuresInfo"]
         self.transport.artifacts["base"] = json.dumps(self.base).encode()
         await self.execute()
@@ -222,6 +229,8 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         self.result.structured["section_plan"][0]["subsections"][0]["content_bullets"].append(
             "First detection in 37 fields. See Equation 7."
         )
+        links = self.result.structured["section_plan"][0]["subsections"][0]["claim_links"]
+        links.append(links[0])
         result = await self.execute()
         payload = t.generate.await_args.args[1]
         self.assertIn("telescope", payload["messages"][0]["content"])
@@ -234,3 +243,51 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         for term in ("37", "equation 7", "novelty"):
             self.assertIn(term, str(bundle["warnings"]))
         self.assertNotIn("warnings", result)
+
+    async def test_missing_unknown_and_stale_links_reject_before_publication(self):
+        t = self.transport
+        sub = self.result.structured["section_plan"][1]["subsections"][0]
+        original = sub["claim_links"]
+        for links in (
+            [],
+            original[:1],
+            [{"kind": "source", "evidence_ids": []}, original[1]],
+            [{"kind": "source", "evidence_ids": ["secret"]}, original[1]],
+        ):
+            sub["claim_links"] = links
+            with self.assertRaises(ApplicationError) as err:
+                await self.execute()
+            self.assertTrue(err.exception.non_retryable)
+            self.assertNotIn("secret", str(err.exception))
+        sub["claim_links"] = original
+        t.artifacts["experimentalLog"] = t.artifacts["experimentalLog"].replace(b"4 counts", b"6 counts")
+        with self.assertRaises(ApplicationError):
+            await self.execute()
+        t.write_artifact_bytes.assert_not_awaited()
+
+    async def test_swapped_measurements_are_visible_only_in_manifest(self):
+        t = self.transport
+        sub = self.result.structured["section_plan"][1]["subsections"][0]
+        sub["content_bullets"][0] = (
+            "Use residuals.pdf for 12 spectra. Constant subtraction: 2 counts. Linear fit: 4 counts."
+        )
+        summary = await self.execute()
+        bundle = json.loads(t.artifacts[summary["bundleArtifactId"]])
+        index = bundle["evidence"]
+        self.assertEqual(len(bundle["warnings"]), 2)
+        for key in sub["claim_links"][0]["evidence_ids"]:
+            self.assertIn(key, index)
+            self.assertIn(key, t.generate.await_args.args[1]["messages"][1]["content"])
+            self.assertNotIn(key, str(summary))
+            if key.startswith("m-"):
+                self.assertEqual(index[key]["line"], 1)
+                self.assertIn(key, str(bundle["warnings"]))
+                self.assertIn(index[key]["method"], str(bundle["warnings"]))
+
+    async def test_unanswered_question_is_a_review_item(self):
+        sub = self.result.structured["section_plan"][0]["subsections"][0]
+        sub["content_bullets"].append("What is the wavelength range?")
+        sub["claim_links"].append({"kind": "question", "evidence_ids": []})
+        summary = await self.execute()
+        bundle = json.loads(self.transport.artifacts[summary["bundleArtifactId"]])
+        self.assertIn("Open question", str(bundle["warnings"]))
