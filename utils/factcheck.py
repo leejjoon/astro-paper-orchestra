@@ -138,8 +138,9 @@ def figure_captions(figures_info_path: str) -> str:
         return ""
 
 
-def write_report(findings: List[Dict], tex_path: str, sources: Dict[str, str], out_path: str,
-                 artifacts: List[Dict] = ()):
+def format_report(findings: List[Dict], tex_path: str, sources: Dict[str, str],
+                  artifacts: List[Dict] = ()) -> str:
+    """Render the same Markdown for local files and hosted artifacts."""
     lines = [
         f"# Fact check: {tex_path}",
         "",
@@ -161,5 +162,11 @@ def write_report(findings: List[Dict], tex_path: str, sources: Dict[str, str], o
     for f in artifacts:
         ctx = f["context"].replace("|", "\\|")
         lines.append(f"| {f['line']} | {f['match']} | {ctx} |")
+    return "\n".join(lines) + "\n"
+
+
+def write_report(findings: List[Dict], tex_path: str, sources: Dict[str, str], out_path: str,
+                 artifacts: List[Dict] = ()):
+    report = format_report(findings, tex_path, sources, artifacts)
     with open(out_path, "w") as fh:
-        fh.write("\n".join(lines) + "\n")
+        fh.write(report)

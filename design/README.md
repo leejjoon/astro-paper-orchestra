@@ -1,9 +1,11 @@
 # Paper Orchestra integration handoff
 
-**Start here on the SciCollab development machine.** The next task is to run a
-text-only numerical check on a user-uploaded manuscript through a worker.
-This branch contains the design and reproducible input files. It does not register
-or deploy a worker.
+**Start here on the SciCollab development machine.** The
+[factcheck worker](../integrations/scicollab/README.md) runs a text-only
+numerical check on a user-uploaded manuscript. The [materials worker](../integrations/scicollab/materials.md)
+indexes sources and open questions before inference. The [outline worker](../integrations/scicollab/outline.md)
+uses the shared model gateway to propose a new manuscript revision. The connected
+tests use a temporary API and queue. Persistent registration requires host configuration.
 
 Read the [project vision](../VISION.md) for the research workflow we want to
 support and how we will judge success beyond the first integration test.
@@ -20,33 +22,36 @@ git status -sb
 git log --first-parent -4 --oneline
 ```
 
-The code baseline is `cbc45b8`, which follows the Google upstream merge `1c85ea6`.
-The earlier remote development branch may lack both commits. Use this branch for
-the integration work. Its isolated fixture requires Python 3.11 and no API keys.
-For the entire local test suite, use an environment with the dependencies in
-[requirements.txt](../requirements.txt) and run the following command.
+## Verify a checkout
+
+Record the branch, commit and host SDK revision when comparing runs. Install
+the local dependencies from [requirements.txt](../requirements.txt) in a Python
+3.11 or newer environment. The local tests run without model credentials.
 
 ```bash
 PYTHON_DOTENV_DISABLED=1 python -B -m unittest discover -s tests -b
 ```
 
-## First working session
-
-1. Run the [offline example](06-factcheck-capability.md#offline-reference-run).
-   Confirm one absent number and one placeholder. This is the baseline for a remote test.
-2. Read [who owns what](04-aios-integration.md) and the
+1. Run the [offline factcheck](06-factcheck-capability.md#offline-reference-run).
+   Confirm one absent number and one placeholder.
+2. Read the [integration boundaries](04-aios-integration.md) and
    [snapshot and review rules](05-manuscript-artifacts.md).
-3. In the backend checkout, inspect the current capability SDK, contract, authorization
-   checks and integration tests together. Record the revision. Confirm that a generic
-   worker can read finalized artifacts owned by the submitting user and cannot read
-   another undeclared artifact. Start with a failing integration test if needed.
-4. Implement the smallest worker in a separate integration package. Submit the
-   fixture through the host and compare downloaded reports with the local result.
-   [The test matrix](06-factcheck-capability.md#acceptance-tests-for-the-first-integration)
-   defines the first milestone.
-5. Record what passed, which backend revision was tested and which platform changes
-   remain. Keep host-specific issue drafts and access details in the host's private
-   development environment.
+3. Run the [worker unit tests](../integrations/scicollab/README.md#run-locally-with-the-sdk)
+   with the host SDK, followed by the [isolated connected tests](../integrations/scicollab/README.md#exercise-a-local-k3s-development-cluster)
+   on a development cluster. The default connected tests use a synthetic provider.
+4. Check the [materials](../integrations/scicollab/materials.md) and
+   [outline](../integrations/scicollab/outline.md) guides before enabling real
+   inference. Keep private handoff notes, credentials, benchmark results and
+   unpublished research outside version control.
+
+## Current milestone
+
+Factcheck, materials inventory and outline generation run as separate workers.
+The outline worker publishes a candidate. Author review and the operation
+that advances the approved revision remain separate integration work.
+An outline can match every reported number while inventing observing conditions
+or attributing a measurement to the wrong method. Check the claims against
+source passages before approving a candidate.
 
 ## Earlier work
 

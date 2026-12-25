@@ -35,15 +35,17 @@ not replace the stored run record.
 
 ## Code layout
 
-Keep the dependency on the host SDK inside a proposed `integrations/scicollab/`
-package. Keep imports of that package out of [pipeline](../pipeline/),
+The [integration package](../integrations/scicollab/README.md) contains the host
+SDK dependency. Keep imports of that package out of [pipeline](../pipeline/),
 [citations](../citations/) and the local [CLI](../run_steps.py).
 
-| Proposed file | First responsibility |
+| File | Responsibility |
 | --- | --- |
 | `schemas.py` | Validate the requested operation, snapshot and result format |
-| `artifacts.py` | Resolve authorized IDs to bounded inputs and publish finalized outputs |
-| `capabilities/factcheck.py` | Call [the text checks](../utils/factcheck.py) and build the two reports |
+| `artifacts.py` | Validate direct grants, bound downloads and verify artifact digests |
+| `capabilities/factcheck.py` | Call [the text checks](../utils/factcheck.py) and publish both reports and their manifest |
+| `capabilities/materials.py` | Publish a [source inventory](../integrations/scicollab/materials.md) for author review without inference |
+| `capabilities/outline.py` | Request a [structured outline](../integrations/scicollab/outline.md) through the model gateway and publish a candidate with warnings |
 | `worker.py` | Register the capability, configure the worker and expose its version |
 
 Add workspace reconstruction when the first writing operation needs it. The local

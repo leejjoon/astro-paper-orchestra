@@ -1,0 +1,1 @@
+Write a short, anonymous two-section research note. Keep all values terse. Use two related work clusters and three introductory search queries. In the section plan give one or two bullets per section. Include limitations in Results. The authors' plot covers all the evidence. No appendix.

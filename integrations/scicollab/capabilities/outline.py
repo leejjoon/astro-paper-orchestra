@@ -1,0 +1,100 @@
+"""Generate a review candidate through the host's run-scoped model gateway."""
+
+import hashlib
+
+from scicollab.worker_sdk import (
+    BaseCapability,
+    CapabilityContext,
+    CapabilityMeta,
+    UIHints,
+)
+from temporalio.exceptions import ApplicationError
+
+from methods.outline import outline_parts, review_warnings
+
+from ..artifacts import artifact_errors, invalid, read_materials
+from ..outline_schema import OUTLINE_SCHEMA, valid_outline
+from ..schemas import OutlineInput, OutlineOutput
+
+CALL_ID = "outline-1"
+MAX_TOKENS = 8192
+
+
+async def prepare(ctx):
+    snapshot, ids, figures, materials = await read_materials(ctx, for_outline=True)
+    instructions, *parts = outline_parts(
+        **materials, cutoff_date=ctx.inputs.research_cutoff, user_figures=figures, structured=True
+    )
+    source = "\n\n".join(parts)
+    if len(source) > 65536:
+        raise invalid("Outline materials exceed the gateway message limit.")
+    messages = [{"role": "system", "content": instructions}, {"role": "user", "content": source}]
+    return snapshot, ids, figures, materials, messages
+
+
+class Outline(BaseCapability[OutlineInput, OutlineOutput]):
+    meta = CapabilityMeta(
+        id="sci.paper-orchestra.outline@v2",
+        display_name="Paper Orchestra outline candidate",
+        description="Plan figures, literature research and sections for author review.",
+        category="AUTHORING",
+        execution_pattern="SINGLE_TASK",
+        required_role="EDITOR",
+        ui_hints=UIHints(primary_renderer="GENERIC_LOG"),
+    )
+    input_model = OutlineInput
+    output_model = OutlineOutput
+
+    def __init__(self, revision: str):
+        self.revision = revision
+
+    async def execute(self, ctx: CapabilityContext[OutlineInput]) -> OutlineOutput:
+        async with artifact_errors():
+            return await self._run(ctx)
+
+    async def _run(self, ctx):
+        snapshot, inputs, figures, materials, messages = await prepare(ctx)
+        result = await ctx.llm.generate(
+            call_id=CALL_ID, messages=messages, max_tokens=MAX_TOKENS, response_schema=OUTLINE_SCHEMA
+        )
+        if not valid_outline(result.structured):
+            raise ApplicationError("Invalid outline plan.", non_retryable=True)
+
+        plan = await ctx.artifacts.put_json(
+            name="outline.json", data=result.structured, derived_from=inputs
+        )
+        sid = ctx.inputs.snapshot_id
+        child = snapshot.model_dump(by_alias=True, exclude_unset=True)
+        child.update(parentSnapshotId=sid, outline=plan.id)
+        candidate = await ctx.artifacts.put_json(
+            name="candidate.json", data=child, derived_from=[sid, plan.id]
+        )
+        manifest = await ctx.artifacts.put_json(
+            name="manifest.json",
+            data={
+                "schemaVersion": 1,
+                "capabilityId": self.meta.id,
+                "implementationRevision": self.revision,
+                "snapshotId": sid,
+                "candidateId": candidate.id,
+                "outlineId": plan.id,
+                "inputArtifactIds": inputs,
+                "researchCutoff": ctx.inputs.research_cutoff,
+                "systemPromptSha256": hashlib.sha256(messages[0]["content"].encode()).hexdigest(),
+                "callId": CALL_ID,
+                "maxTokens": MAX_TOKENS,
+                "usage": result.model_dump(by_alias=True, exclude={"text", "structured"}),
+                "warnings": [
+                    {"where": where, "message": message}
+                    for where, message in review_warnings(
+                        result.structured,
+                        figures,
+                        template=materials["template"],
+                        idea=materials["idea"],
+                        experimental_log=materials["experimental_log"],
+                    )
+                ],
+            },
+            derived_from=[sid, plan.id, candidate.id],
+        )
+        return OutlineOutput(bundleArtifactId=manifest.id, candidateId=candidate.id)

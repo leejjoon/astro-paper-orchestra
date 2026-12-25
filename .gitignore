@@ -5,3 +5,8 @@
 datasets/*
 paper_output*
 *.zip
+
+# Private integration notes and local credentials
+/SCICOLLAB-NOTES.md
+*.pem
+*.key

@@ -1,7 +1,7 @@
 # 06 · First capability — factcheck
 
-**Implementation brief.** The local scientific check works today. The remote worker,
-submission format and output bundle below are proposals. See the
+The [worker guide](../integrations/scicollab/README.md) covers setup, submission,
+retrieval and connected testing. See the
 [snapshot format](05-manuscript-artifacts.md) and [integration plan](04-aios-integration.md).
 
 ## Why start here
@@ -44,7 +44,7 @@ A matching value anywhere in a source can suppress a warning, even if it has a d
 meaning or unit. The current algorithm skips small integers and some LaTeX commands.
 Treat findings as prompts for review. A clean report cannot establish scientific validity.
 
-## Proposed plugin contract
+## Plugin contract
 
 | Input | Interpretation |
 | --- | --- |
@@ -67,6 +67,8 @@ An example finalized manifest follows.
 {
   "schemaVersion": 1,
   "snapshotId": "art_snapshot",
+  "capabilityId": "sci.paper-orchestra.factcheck@v1",
+  "implementationRevision": "example-build",
   "reports": {"json": "art_findings", "markdown": "art_report"},
   "counts": {"findings": 1, "leftovers": 1}
 }

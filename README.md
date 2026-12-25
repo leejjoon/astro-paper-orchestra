@@ -117,9 +117,11 @@ python paper_writing_cli.py \
 reviewed and edited before the next step uses it. Reruns back up overwritten files to `<workdir>/history/`.
 ```bash
 python run_steps.py init --workdir work/paper1 --materials my_materials --template templates/aastex7 --cutoff 2026-11
-python run_steps.py outline    --workdir work/paper1   # -> outline.json
-python run_steps.py literature --workdir work/paper1   # -> references.bib, Intro + Related Work
 python run_steps.py add-figure --workdir work/paper1 --file fig1.pdf --caption "..."   # your own figures
+python run_steps.py materials --workdir work/paper1    # offline, before generating an outline
+python run_steps.py outline    --workdir work/paper1   # -> outline.json
+python run_steps.py review-outline --workdir work/paper1  # offline, also after manual edits
+python run_steps.py literature --workdir work/paper1   # -> references.bib, Intro + Related Work
 python run_steps.py plotting   --workdir work/paper1   # optional: generated figures
 python run_steps.py write      --workdir work/paper1   # -> latex_writeup/raw_draft_paper.tex/.pdf
 python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/ (built with the input's own .bib, classes, figures)
@@ -131,6 +133,21 @@ Each model step writes `<workdir>/logs/<time>_<step>.status.json` with its probl
 produced nothing (for example a review that got an HTTP error) is an error: the step exits with code 3
 and prints the errors, even though its output files exist. A fallback (a failed paper lookup) is a warning.
 Tests: `python -m unittest tests.test_fail_loudly` (no network).
+#### Reviewing materials and outlines without model calls
+
+After `init`, register any author figures and run `materials`. Read `materials.md` for
+source lines, figures, required references and open questions. The same inventory
+is in `materials.json`. Correct the inputs in `<workdir>/raw_materials/` and rerun.
+The reports are optional and have no effect on author approval or later inputs.
+
+The outline agent selects astronomy instructions for AASTeX and Open Journal of
+Astrophysics. Run `review-outline` on a saved `outline.json` to write
+`outline-review.json`. Check the warnings against the original measurements and
+literature. Literal comparisons can flag a valid derived value or miss swapped
+measurements. Both review commands work without API keys or the SciCollab SDK.
+See the [materials worker](integrations/scicollab/materials.md) and
+[outline worker](integrations/scicollab/outline.md) for hosted runs.
+
 #### Checking the draft against its sources
 ```bash
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text

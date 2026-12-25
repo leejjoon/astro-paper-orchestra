@@ -1,0 +1,45 @@
+{
+  "plotting_plan": [],
+  "intro_related_work_plan": {
+    "introduction_strategy": {
+      "hook_hypothesis": "Sky residuals can obscure faint spectral features.",
+      "problem_gap_hypothesis": "Constant subtraction may leave gradients in a simulated field.",
+      "search_directions": ["Sky background in faint object spectroscopy", "Sky subtraction reviews", "Gradient estimation for spectra"]
+    },
+    "related_work_strategy": {
+      "overview": "Compare assumptions behind the two sky estimators.",
+      "subsections": [
+        {
+          "subsection_title": "Constant backgrounds",
+          "methodology_cluster": "Constant sky estimates",
+          "sota_investigation_mission": "Find studies of constant sky estimates.",
+          "limitation_hypothesis": "A single level may miss gradients.",
+          "limitation_search_queries": ["sky background gradient residuals"],
+          "bridge_to_our_method": "Compare with a linear fit."
+        },
+        {
+          "subsection_title": "Spatial backgrounds",
+          "methodology_cluster": "Linear fits",
+          "sota_investigation_mission": "Look for fits to empty pixels.",
+          "limitation_hypothesis": "Sparse sky coverage may bias a fit.",
+          "limitation_search_queries": ["sky fitting sparse pixels spectroscopy"],
+          "bridge_to_our_method": "State the simulation's coverage limitations."
+        }
+      ]
+    }
+  },
+  "section_plan": [
+    {
+      "section_title": "Methods",
+      "subsections": [
+        {"subsection_title":"Estimators", "content_bullets":["Compare constant and linear subtraction from idea.md."], "citation_hints":[]}
+      ]
+    },
+    {
+      "section_title": "Results",
+      "subsections": [
+        {"subsection_title":"Residuals", "content_bullets":["Use residuals.pdf to report median absolute residuals for 12 synthetic spectra, 4 counts for constant subtraction and 2 counts for a linear fit.", "Limit conclusions to synthetic spectra."], "citation_hints":[]}
+      ]
+    }
+  ]
+}

@@ -14,7 +14,7 @@
 
 from utils.prompt_utils import UNIVERSAL_NO_LEAKAGE_PROMPT
 
-outline_agent_system_prompt = (
+outline_instructions = (
     """You are a senior AI researcher drafting a paper for a top-tier conference (e.g., NeurIPS, ICML, CVPR, ICLR). 
 Your task is to convert the provided methodology and experimental logs into a detailed, venue-compliant paper outline. You must output a single JSON object.
 
@@ -81,7 +81,16 @@ Guidelines on Scientific Depth & Mathematical Rigor:
 
 ### Strict Output Format (JSON)
 You must output a single, valid JSON object with the following three top-level keys: "plotting_plan", "intro_related_work_plan", and "section_plan".
+"""
+)
 
+# Structured-output clients supply the format separately. Keep the example
+# for the local CLI, which also supports models without schema enforcement.
+structured_outline_prompt = outline_instructions + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT
+
+outline_agent_system_prompt = (
+    outline_instructions
+    + """
 Example Output:
 
 ```json
