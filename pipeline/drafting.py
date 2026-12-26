@@ -5,6 +5,7 @@ import json
 import os
 import os.path as osp
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -127,8 +128,13 @@ def outline(work: Workspace, *, model=None):
 def literature(work: Workspace, *, model=None):
     from methods.agents.literature_review_agent import HybridLiteratureAgent
 
+    from .research import handoff_id, selection, write_introduction
+
     cfg = work.load_config()
     require(work.outline, "Run `outline` first.")
+    allowed = selection(work)
+    if allowed is None and not osp.exists(work.citation_map):
+        raise WorkspaceError("Run research and review the reading list before literature.")
     model = model or cfg["writer_model"]
     template = work.input_template()
     outputs = [work.lit_dir, work.template, osp.join(work.latex, "references.bib")]
@@ -150,13 +156,17 @@ def literature(work: Workspace, *, model=None):
         must_cite_path=osp.join(work.materials, "must_cite.txt"),
         must_cite_bib_path=osp.join(work.materials, "must_cite.bib"),
     )
-    agent.run(outline_path=work.outline, cutoff_date=cfg["research_cutoff"])
+    if allowed is None:
+        # Existing one-step workspaces can rerun until they adopt the reading list.
+        agent.run(outline_path=work.outline, cutoff_date=cfg["research_cutoff"])
+    else:
+        write_introduction(work, agent, allowed)
 
     # Same hand-off as the original pipeline: the filled-in template and the
     # bibliography become the writer's starting point.
     shutil.copy(osp.join(work.lit_dir, "updated_template.tex"), work.template)
     shutil.copy(osp.join(work.lit_dir, "references.bib"), osp.join(work.latex, "references.bib"))
-    work.mark("literature", model=model)
+    work.mark("literature", model=model, selection=handoff_id(work, allowed))
 
     pdf = compile_tex(work.template)
     report(
@@ -177,7 +187,14 @@ def literature(work: Workspace, *, model=None):
 def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
     from methods.agents.section_writing_agent import SectionWritingAgent
 
+    from .research import check_citations, handoff_id, selection
+
     cfg = work.load_config()
+    allowed = selection(work)
+    if allowed is not None:
+        if work.load_state().get("literature", {}).get("selection") != handoff_id(work, allowed):
+            raise WorkspaceError("Run literature with the current selection before writing.")
+        check_citations(Path(work.template).read_text(), allowed)
     require(work.citation_map, "Run `literature` first.")
     model = model or cfg["writer_model"]
     outline = work.lit_outline if osp.exists(work.lit_outline) else work.outline
@@ -185,7 +202,7 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
     backup(work, "write", [work.draft, work.draft.replace(".tex", ".pdf")])
 
     t0 = time.time()
-    SectionWritingAgent(
+    writer = SectionWritingAgent(
         outline_path=outline,
         template_path=work.template,
         idea_path=work.idea,
@@ -195,7 +212,15 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
         guidelines_path=work.guidelines,
         model_name=model,
         paper_notes=notes,
-    ).run(output_path=work.draft)
+    )
+    if allowed is None:
+        writer.run(output_path=work.draft)
+    else:
+        with tempfile.TemporaryDirectory(dir=work.latex) as folder:
+            candidate = Path(folder) / "candidate.tex"
+            writer.run(output_path=str(candidate))
+            check_citations(candidate.read_text(), allowed, final=True)
+            candidate.replace(work.draft)
     pdf = compile_tex(work.draft) if osp.exists(work.draft) else None
     work.mark("write", model=model, compiled=bool(pdf))
     report(t0, [work.draft, pdf or work.draft.replace(".tex", ".pdf")])

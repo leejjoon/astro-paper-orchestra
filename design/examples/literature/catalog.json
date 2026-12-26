@@ -1,0 +1,26 @@
+{
+  "search": {
+    "instrumental drift": [
+      {"title":"Nightly offsets", "year":2022, "doi":"10.0000/offsets", "abstract":"The control traces instrumental drift."},
+      {"title":"Future calibration", "year":2027, "doi":"10.0000/future", "abstract":"A later study of drift."},
+      {"title":"Unavailable record", "year":2019, "doi":"10.0000/unavailable"}
+    ],
+    "stellar variability": [
+      {"title":"Nightly offsets", "year":2022, "doi":"10.0000/offsets", "abstract":"The control traces instrumental drift."},
+      {"title":"Stellar oscillations", "year":2023, "doi":"10.0000/stars", "abstract":"We test stellar variability."}
+    ],
+    "empty": []
+  },
+  "citation": {
+    "doi:10.0000/control": [
+      {"title":"Stellar oscillations", "year":2023, "doi":"10.0000/stars", "abstract":"We test stellar variability."}
+    ]
+  },
+  "identifier": {
+    "doi:10.0000/missing": [],
+    "doi:10.0000/ambiguous": [
+      {"title":"One candidate", "year":2018, "doi":"10.0000/ambiguous"},
+      {"title":"Another candidate", "year":2019, "doi":"10.0000/ambiguous"}
+    ]
+  }
+}

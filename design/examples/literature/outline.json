@@ -1,0 +1,22 @@
+{
+  "intro_related_work_plan": {
+    "introduction_strategy": {
+      "hook_hypothesis": "What can cause apparent radial velocity shifts?",
+      "problem_gap_hypothesis": "How can the two explanations be distinguished?",
+      "search_directions": ["instrumental drift"]
+    },
+    "related_work_strategy": {
+      "subsections": [
+        {
+          "subsection_title": "Astrophysical alternatives",
+          "limitation_hypothesis": "Could the target itself have changed?",
+          "limitation_search_queries": ["stellar variability"]
+        }
+      ]
+    }
+  },
+  "section_plan": [
+    {"section_title": "Methods", "subsections": [{"subsection_title": "Reduction"}]},
+    {"section_title": "Discussion", "subsections": [{"subsection_title": "Interpretation"}]}
+  ]
+}

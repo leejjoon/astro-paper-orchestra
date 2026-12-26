@@ -1,0 +1,5 @@
+{
+  "library-only": ["The calibration method", "A stable {RV} control"],
+  "assisted": ["The calibration method", "A stable {RV} control"],
+  "automatic": ["The calibration method", "A stable {RV} control", "Nightly offsets", "Stellar oscillations"]
+}

@@ -193,6 +193,18 @@ def citecheck(
     counts = result.write_report(
         stem + "_citecheck.md", tex_path=tex_path, published=published, fixes=fixes, base_url=base_url
     )
+    if Path(work.citation_map).is_file():
+        from citations.evidence import GOOD
+        from utils import step_problems
+
+        entries = json.loads(Path(work.citation_map).read_text())
+        for row in rows:
+            key = row.get("key")
+            if entries.get(key, {}).get("policy") == "must_cite" and row["verdict"] not in GOOD:
+                step_problems.warning(
+                    "citecheck: mandatory citation",
+                    f"{key} ({row['verdict']}): review the passage and supporting evidence.",
+                )
     unread = [r for r in rows if r.get("verdict") == "model_gave_no_verdict"]
     if unread:
         from utils import step_problems

@@ -29,8 +29,10 @@ INPUTS:
 YOU MUST ONLY CITE THE GIVEN 'collected_papers', DO NOT cite new papers other than the given papers.
 
 CITATION REQUIREMENTS:
-- You have access to the abstract of {paper_count} collected papers.
-- You MUST cite at least {min_cite_paper_count} of them across the introduction and related work sections.
+- Choose relevant sources from {paper_count} eligible papers. There is no citation quota.
+- Use must_cite papers where supported. Leave a citation out if the available evidence
+  does not justify it. A may_cite paper is optional. Treat author notes as guidance,
+  never as evidence of what a cited paper reports. Do not infer results from titles.
 - Introduction: Cite key statistics, foundational models (CLIP, etc.), and broad problem statements.
 - Related Work: Do deep comparative citations. Group distinct works (e.g., "Several methods [A, B, C]...").
 - Ensure every \\cite{{key}} corresponds exactly to a key in 'citation_checklist'.

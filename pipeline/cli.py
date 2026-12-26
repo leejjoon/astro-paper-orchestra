@@ -11,8 +11,10 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
     init        create the work directory from raw materials and a LaTeX template
     add-figure  register your own figure file + caption for the writer to use
     materials   review source passages, values, figures and required references offline
-    outline     -> outline.json                          (edit before `literature`)
+    outline     -> outline.json                          (edit before research)
     review-outline  check an existing outline against current sources offline
+    research    search or import references and prepare a reading list for review
+    review-literature  apply author decisions offline without repeating discovery
     literature  -> literature_agent_output/{references.bib, citation_map.json,
                    updated_template.tex, outline_v1.json}; Introduction + Related
                    Work are written into latex_writeup/template.tex
@@ -33,6 +35,8 @@ Examples:
     python run_steps.py init --workdir work/paper1 --materials my_materials \
         --template templates/aastex7 --cutoff 2026-11
     python run_steps.py outline --workdir work/paper1
+    python run_steps.py research --workdir work/paper1
+    python run_steps.py review-literature --workdir work/paper1
     python run_steps.py literature --workdir work/paper1
     python run_steps.py add-figure --workdir work/paper1 --file fig1.pdf \
         --caption "Telluric transmission in the H band ..."
@@ -49,7 +53,8 @@ even though it wrote its output files.
 
 Must-cite references: put `must_cite.txt` (ADS bibcodes, one `bibcode | intro|body | note`
 per line) and/or `must_cite.bib` (raw BibTeX for what ADS lacks) in the materials folder;
-`literature` registers them before searching.
+research registers them before searching. Optional papers go in references.bib
+or references.txt. Edit citation_policy.yaml and run review-literature to apply decisions.
 
 Models are stored in <workdir>/config.json (set them at `init`, edit the file, or pass
 --model to a step to override it for that run).
@@ -86,7 +91,7 @@ def status(work: Workspace):
             f"   ({s.get('errors', 0)} errors, {s.get('warnings', 0)} warnings: {s.get('status_file', '')})"
         )
 
-    for step in ("init", "outline", "literature", "plotting", "write"):
+    for step in ("init", "outline", "research", "literature", "plotting", "write"):
         s = state.get(step)
         print(f"  {'[x]' if s else '[ ]'} {step:11s} {s['finished'] if s else ''}{problems(s)}")
     for r in work.refine_rounds():
@@ -130,7 +135,23 @@ def parser():
     add("materials", review.materials, "Index the source records and list open questions.", model=False)
     add("review-outline", review.outline, "Review outline.json against current inputs.", model=False)
     add("outline", drafting.outline, "Generate outline.json.")
-    add("literature", drafting.literature, "Search literature; write Introduction + Related Work.")
+    def research(work, **options):
+        # Other offline commands can run without the library import dependencies.
+        from .research import research as run_research
+
+        run_research(work, **options)
+
+    sp = add("research", research, "Prepare a reading list before writing.", model=False)
+    sp.set_defaults(log_status=True)
+    sp.add_argument("--mode", choices=("assisted", "library-only", "automatic"),
+                    help="Defaults to assisted on first use, then the previous mode.")
+    sp.add_argument("--query", action="append", default=[], help="Additional search (repeatable).")
+    sp.add_argument("--follow", action="append", default=[], metavar="KEY",
+                    help="Discover references of a library paper (repeatable).")
+    sp.add_argument("--frozen", help="Read a local JSON catalog instead of sending queries.")
+    sp = add("review-literature", research, "Apply citation_policy.yaml offline.", model=False)
+    sp.set_defaults(review=True, log_status=True)
+    add("literature", drafting.literature, "Write Introduction and Related Work from the selection.")
     sp = add("plotting", figures.plotting, "Generate figures from the outline's plotting_plan.")
     sp.add_argument("--image-model", dest="image_model")
 

@@ -163,6 +163,9 @@ class SectionWritingAgent:
             context += f"--- Key: {key} ---\n"
             context += f"Title: {title}\n"
             context += f"Authors: {authors} ({year})\n"
+            if data.get("policy"):
+                context += f"Citation policy: {data['policy']}. Suggested sections: {data['sections']}\n"
+                context += f"Author guidance (not source evidence): {data['authors_note']}\n"
             context += f"Abstract: {abstract}\n"
             context += self._format_notes(key)
             context += "\n"
@@ -261,7 +264,8 @@ Here are the input materials for the paper.
 2. Generate LaTeX content for those sections based on `outline.json`.
 3. Construct tables using data from `experimental_log.md`.
 4. Insert figures using the filenames from the 'figures_list' input.
-5. Use citations from the Reference Library.
+5. Cite only from the Reference Library. May-cite papers are optional. Use must-cite papers
+   where justified. Leave unsupported citations out, even when requested by the author.
 6. Return the **full** compilable LaTeX file.
 """
 

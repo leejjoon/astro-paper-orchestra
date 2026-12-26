@@ -126,7 +126,10 @@ python run_steps.py add-figure --workdir work/paper1 --file fig1.pdf --caption "
 python run_steps.py materials --workdir work/paper1    # offline, before generating an outline
 python run_steps.py outline    --workdir work/paper1   # -> outline.json
 python run_steps.py review-outline --workdir work/paper1  # offline, also after manual edits
-python run_steps.py literature --workdir work/paper1   # -> references.bib, Intro + Related Work
+python run_steps.py research --workdir work/paper1     # discover papers and inspect reading_list.md
+# Edit work/paper1/raw_materials/citation_policy.yaml to approve or exclude papers.
+python run_steps.py review-literature --workdir work/paper1  # offline selection and bibliography
+python run_steps.py literature --workdir work/paper1   # write Intro + Related Work
 python run_steps.py plotting   --workdir work/paper1   # optional: generated figures
 python run_steps.py write      --workdir work/paper1   # -> latex_writeup/raw_draft_paper.tex/.pdf
 python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/ (built with the input's own .bib, classes, figures)
@@ -158,6 +161,14 @@ literature. Literal comparisons can flag a valid derived value or miss swapped
 measurements. Both review commands work without API keys or the SciCollab SDK.
 See the [materials worker](integrations/scicollab/materials.md) and
 [outline worker](integrations/scicollab/outline.md) for hosted runs.
+
+#### Choosing papers before drafting
+
+Bring your own BibTeX library and use `research --mode library-only` to skip discovery.
+The default assisted mode keeps discovered papers pending until you approve them.
+The [reading list guide](design/literature-research.md) includes a synthetic astronomy
+example that runs without API keys or model calls. It explains the selection modes,
+how to follow references and how to change your decisions between searches.
 
 #### Checking the draft against its sources
 ```bash

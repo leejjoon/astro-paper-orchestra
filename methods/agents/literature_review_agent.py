@@ -20,6 +20,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict
 
+from methods.literature_tasks import search_tasks
 from utils import step_problems
 from pydantic import BaseModel, Field
 from google.genai import types  # type: ignore
@@ -72,6 +73,7 @@ class PaperData(BaseModel):
     # Related Work writer, "body" ones only to the citation map for later sections.
     seed_section: Optional[str] = None
     raw_bibtex: Optional[str] = None
+    policy: Optional[str] = None
 
 
 def _bib_field(entry: str, name: str) -> str:
@@ -313,62 +315,7 @@ class HybridLiteratureAgent:
                 item["cand"], item["task"], registry, cutoff_date
             )
 
-    def _collect_search_tasks(self, outline: Dict) -> List[Dict]:
-        tasks = []
-        plan = outline.get("intro_related_work_plan", {})
-
-        # 1. Introduction Macro-Tasks
-        intro_strat = plan.get("introduction_strategy", {})
-        for direction in intro_strat.get("search_directions", []):
-            tasks.append(
-                {
-                    "section": "Introduction",
-                    "focus": direction,
-                    "context": f"Hook: {intro_strat.get('hook_hypothesis', '')}. Gap: {intro_strat.get('problem_gap_hypothesis', '')}",
-                    "search_type": "exploration",
-                }
-            )
-
-        # 2. Related Work Micro-Tasks
-        rw_strat = plan.get("related_work_strategy", {})
-        for sub in rw_strat.get("subsections", []):
-            queries = sub.get("limitation_search_queries", [])
-            if not queries:
-                queries = [
-                    f"{sub.get('subsection_title', '')} {sub.get('methodology_cluster', '')}"
-                ]
-
-            for q in queries:
-                tasks.append(
-                    {
-                        "section": f"Related Work: {sub.get('subsection_title', 'General')}",
-                        "focus": q,
-                        "context": f"Mission: {sub.get('sota_investigation_mission', '')}. Hypothesis: {sub.get('limitation_hypothesis', '')}",
-                        "search_type": "exploration",
-                    }
-                )
-
-        # 3. Targeted Tasks (Must-Haves from Section Plan)
-        blueprint = outline.get("section_plan", [])
-        for section in blueprint:
-            section_title = section.get("section_title", "Unknown Section")
-            for subsection in section.get("subsections", []):
-                sub_title = subsection.get("subsection_title", "General")
-                bullets = subsection.get("content_bullets", [])
-                context_str = " ".join(bullets)
-
-                hints = subsection.get("citation_hints", [])
-                for hint in hints:
-                    tasks.append(
-                        {
-                            "section": f"{section_title} - {sub_title}",
-                            "focus": hint,
-                            "context": f"Must-have citation for section covering: {context_str}",
-                            "search_type": "targeted",
-                        }
-                    )
-
-        return tasks
+    _collect_search_tasks = staticmethod(search_tasks)
 
     @staticmethod
     def _add_section(paper: "PaperData", section: str) -> None:
@@ -626,7 +573,6 @@ class HybridLiteratureAgent:
 
         writer_system_prompt = literature_review_agent_writter_prompt.format(
             paper_count=len(papers),
-            min_cite_paper_count=int(len(papers) * 0.9),
             cutoff_date=cutoff_date,
         )
 

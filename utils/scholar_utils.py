@@ -285,3 +285,61 @@ def paper_title_search(
     if LIT_SEARCH_BACKEND == "ads":
         return ads_title_search(title_query, year_hint, cutoff_date)
     return s2_title_search(title_query, year_hint, cutoff_date)
+
+
+def catalog_records(kind: str, query: str, limit: int = 10) -> tuple[list[dict], bool]:
+    """Fetch one bounded page. Preserve errors and dates for the research review."""
+    from urllib.parse import quote
+
+    if LIT_SEARCH_BACKEND == "ads":
+        clean = re.sub(r'["\\]', " ", query.removeprefix("ads:").removeprefix("doi:"))
+        if kind == "citation":
+            q = f'references(identifier:"{clean}")'
+        elif kind == "identifier":
+            q = f'identifier:"{clean}"'
+        else:
+            words = re.findall(r"[\w-]+", clean)
+            if not words:
+                raise ValueError("Empty ADS search")
+            q = f'abs:({" ".join(words)})'
+        response = requests.get(
+            f"{ADS_API_URL}/search/query", headers=_ads_headers(),
+            params={"q": q, "fl": _ADS_FIELDS + ",identifier", "rows": limit}, timeout=15,
+        )
+        response.raise_for_status()
+        page = response.json()["response"]
+        papers = []
+        for doc in page["docs"]:
+            paper = _ads_doc_to_paper(doc)
+            paper["arxiv"] = next((s[6:] for s in doc.get("identifier", [])
+                                   if s.lower().startswith("arxiv:")), None)
+            papers.append(paper)
+        return papers, page["numFound"] > len(papers)
+
+    root = "https://api.semanticscholar.org/graph/v1/paper/"
+    params = {"fields": "title,year,authors,abstract,venue,publicationDate,externalIds"}
+    if kind == "search":
+        path = "search"
+        params.update(query=query, limit=limit)
+    else:
+        if query.startswith("ads:"):
+            raise ValueError("Set LIT_SEARCH_BACKEND=ads for ADS bibcodes")
+        path = quote(query.removeprefix("s2:").replace("doi:", "DOI:", 1)
+                     .replace("arxiv:", "ARXIV:", 1), safe=":")
+        if kind == "citation":
+            path += "/references"
+            params["limit"] = limit
+    response = requests.get(
+        root + path, params=params, headers={"X-API-KEY": S2_API_KEY} if S2_API_KEY else {},
+        timeout=15,
+    )
+    if kind == "identifier" and response.status_code == 404:
+        return [], False
+    response.raise_for_status()
+    page = response.json()
+    if kind == "identifier":
+        return [page], False
+    data = page["data"]
+    if kind == "citation":
+        data = [row["citedPaper"] for row in data]
+    return data, "next" in page or page.get("total", 0) > len(data)

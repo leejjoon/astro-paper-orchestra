@@ -79,11 +79,15 @@ An outline can match every reported number while inventing observing conditions
 or attributing a measurement to the wrong method. Check the claims against
 source passages before approving a candidate.
 
+The [literature research CLI](literature-research.md) turns a reviewed outline and
+author library into a reading list for [issue #3](https://github.com/leejjoon/astro-paper-orchestra/issues/3).
+Review the eligible keys before generating prose.
+
 ## Planned work
 
 The [workflow tracker](https://github.com/leejjoon/astro-paper-orchestra/issues/2)
-prioritizes [literature research](https://github.com/leejjoon/astro-paper-orchestra/issues/3)
-using a reviewed outline. The separate
+includes [passage-based literature review](https://github.com/leejjoon/astro-paper-orchestra/issues/4).
+The separate
 [manuscript benchmark plan](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/docs/manuscript-plan.md)
 starts with a [stellar spectroscopy pilot](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/docs/manuscript-plan.md#m1-checklist).
 
