@@ -74,7 +74,23 @@ known identifier retains the original key and records the new alias.
 | --- | --- |
 | `--mode library-only` | Skip topic searches and citation discovery. Only author papers can be eligible. |
 | `--mode assisted` | Keep discoveries pending until reviewed. This is the initial default. |
-| `--mode automatic` | Suggest eligible papers from the current search when an abstract is available and a query term of at least four characters occurs in the title or abstract. The report shows the matching terms. Citation-only discoveries remain pending. |
+| `--mode automatic` | Allow a discovery when its abstract is available and it passes the matching rule for at least one current topic search. The reading list explains each decision. |
+
+Automatic mode evaluates searches separately. It counts distinct words of
+at least four characters, skipping `with`, `from`, `that`, `this`, `using` and
+`what`. A paper needs to pass one of the following checks for its query.
+
+* A mixed-case query with an uppercase term such as `HARPS` asks for a
+  named instrument, survey or other identifier. At least one such term
+  must appear exactly in both the title and the abstract. A match on
+  “zero point corrections” alone cannot satisfy that search.
+* For other queries, more than half the terms must appear in the title or
+  abstract, including at least two in the abstract. Matching ignores case.
+
+Missing abstracts, citation-only discoveries and weak matches stay pending.
+Capitalization can affect the result, and an instrument name alone cannot
+establish scientific relevance. Approve or exclude papers in
+`citation_policy.yaml` and run `review-literature` to apply the rules offline.
 
 Subsequent searches keep the selected mode. Explicit author decisions take
 precedence. Automatic matching is a keyword heuristic. Review relevance,

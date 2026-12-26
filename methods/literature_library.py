@@ -57,6 +57,56 @@ def generated_key(paper):
     return "ref" + hashlib.sha256(base.encode()).hexdigest()[:12]
 
 
+def automatic_selection(queries, title, abstract):
+    """Require evidence for one current search. Never pool unrelated queries."""
+    if not queries:
+        return "pending_review", "No current topic search returned this paper."
+    if not abstract.strip():
+        return "pending_review", "No abstract available to assess this search result."
+
+    def tokens(text):
+        return set(re.findall(r"\w{4,}", text))
+
+    title_words, abstract_words = tokens(title), tokens(abstract)
+    summary = {word.casefold() for word in abstract_words}
+    combined = summary | {word.casefold() for word in title_words}
+    misses = []
+    for query in queries:
+        words = tokens(query)
+        terms = {w.casefold() for w in words} - {"with", "from", "that", "this", "using", "what"}
+        if not terms:
+            misses.append(f"“{query}” has no usable terms of four or more characters.")
+            continue
+        # Mixed-case searches often name an instrument or survey explicitly.
+        # A generic phrase in another field should not substitute for that name.
+        names = {w for w in words if w.isupper() and w.casefold() in terms}
+        if names and not query.isupper():
+            repeated = names & title_words & abstract_words
+            if repeated:
+                match = ", ".join(sorted(repeated))
+                return (
+                    "may_cite",
+                    f"Automatic selection for “{query}”. {match} in title and abstract.",
+                )
+            expected = ", ".join(sorted(names))
+            misses.append(
+                f"“{query}” needs an exact match in both title and abstract ({expected})."
+            )
+            continue
+
+        shared = terms & combined
+        in_abstract = terms & summary
+        matches = ", ".join(sorted(shared)) or "none"
+        detail = (
+            f"“{query}” matched {len(shared)}/{len(terms)} terms ({matches}), "
+            f"{len(in_abstract)} in the abstract."
+        )
+        if len(in_abstract) >= 2 and 2 * len(shared) > len(terms):
+            return "may_cite", "Automatic selection. " + detail
+        misses.append(detail + " Need a majority overall and at least two in the abstract.")
+    return "pending_review", "Insufficient search evidence. " + " ".join(misses)
+
+
 class Library:
     def __init__(self, previous, policy, mode, cutoff, *, review=False):
         self.previous = previous
@@ -160,19 +210,15 @@ class Library:
             p["explicit"] = explicit
             if p["required"] and explicit and explicit != "must_cite":
                 p["issues"].append("conflicting mandatory reference and policy")
-            terms = set(re.findall(r"\w{4,}", " ".join(p["current_search"]).casefold()))
-            words = set(re.findall(r"\w{4,}", (p["title"] + " " + p["abstract"]).casefold()))
-            shared = sorted((terms & words) - {"with", "from", "that", "this", "using", "what"})
             if p["required"]:
                 default = "must_cite"
                 reason = "Required by the author library"
             elif p["author"]:
                 default = self.policy.default
                 reason = "Author library default"
-            elif self.mode == "automatic" and p.get("abstract") and shared:
-                default = "may_cite"
-                reason = "Automatic selection. Query terms in title or abstract: " + ", ".join(
-                    shared
+            elif self.mode == "automatic":
+                default, reason = automatic_selection(
+                    p["current_search"], p["title"], p["abstract"]
                 )
             else:
                 default = "pending_review"

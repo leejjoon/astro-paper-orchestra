@@ -73,6 +73,71 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual((self.raw / "references.bib").read_bytes(), original)
         self.assertFalse(Path(self.work.lit_outline).exists())
 
+    def test_automatic_requires_evidence_from_one_query(self):
+        # Neither search alone supports this paper, even though each contributes a word.
+        weak = {
+            "title": "Drift in variability estimates",
+            "doi": "10.0000/weak",
+            "year": 2020,
+            "abstract": "We measure drift in variability estimates.",
+        }
+        fixture = read_json(CATALOG)
+        for page in fixture["search"].values():
+            if page:
+                page.append(weak)
+        path = self.raw / "weak.json"
+        path.write_text(json.dumps(fixture))
+        research(self.work, mode="automatic", frozen=path)
+        papers = {p["title"]: p for p in read_json(self.path)["papers"].values()}
+        candidate = papers[weak["title"]]
+        strong = papers["Nightly offsets"]
+        self.assertEqual(candidate["policy"], "pending_review")
+        self.assertIn("1/2", candidate["decision_reason"])
+        self.assertIn("instrumental drift", strong["decision_reason"])
+        self.assertIn("abstract", papers["Unavailable record"]["decision_reason"])
+        self.assert_exports(read_json(EXAMPLE / "expected.json")["automatic"])
+
+        self.policy.write_text(
+            self.policy.read_text()
+            + f"  {candidate['key']}: {{policy: may_cite}}\n"
+            + f"  {strong['key']}: {{policy: excluded}}\n"
+        )
+        research(self.work, review=True)
+        self.assertIn(candidate["key"], selection(self.work))
+        self.assertNotIn(strong["key"], selection(self.work))
+
+    def test_automatic_distinguishes_named_instrument_from_common_phrases(self):
+        from methods.literature_library import automatic_selection
+
+        query = "MUSE detector nightly zero point corrections"
+        title = "Zero point corrections in another field"
+        abstract = "We estimate corrections from a molecular model."
+        for queries, name, text in [
+            ([query], title, abstract),
+            ([query], title, "Nightly zero point corrections in a MUSEUM."),
+            ([query], "MUSE observations", "We calibrate a muse."),
+            ([query], "MUSE observations", "    "),
+            (["DRIFT VARIABILITY"], "DRIFT", "DRIFT"),
+            (["drift drift"], "Drift", "Drift"),
+            (["RV"], "RV", "RV"),
+            (["nightly zero point corrections"], title, abstract),
+            (["stellar activity spots plages"], "Stellar activity", "Stellar activity"),
+            (["stellar variability"], "Stellar variability", "Evidence about unrelated work."),
+            ([], "MUSE", "MUSE"),
+        ]:
+            with self.subTest(queries=queries, name=name, text=text):
+                policy, reason = automatic_selection(queries, name, text)
+                self.assertEqual(policy, "pending_review", reason)
+        policy, reason = automatic_selection([query], "MUSE detector", "We calibrate MUSE.")
+        self.assertEqual(policy, "may_cite")
+        self.assertIn("MUSE", reason)
+        self.assertIn("title and abstract", reason)
+        policy, reason = automatic_selection(
+            ["stellar activity spots plages"], "Spots", "We estimate stellar activity."
+        )
+        self.assertEqual(policy, "may_cite")
+        self.assertIn("3/4", reason)
+
     def test_offline_review_and_rediscovery(self):
         self.assertEqual(self.run_cli("research", "--frozen", CATALOG), 0)
         data = read_json(self.path)
