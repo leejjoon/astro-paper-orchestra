@@ -13,6 +13,7 @@ from .artifacts import ManuscriptTransport, invalid
 from .capabilities.factcheck import Factcheck
 from .capabilities.materials import MaterialsReview
 from .capabilities.outline import Outline
+from .capabilities.staged_outline import StagedOutline, StagedOutline31
 
 
 class ManuscriptHost(CapabilityWorkerHost):
@@ -42,8 +43,24 @@ class OutlineHost(ManuscriptHost):
     queue = "cap.paper-orchestra.outline-v2"
 
 
+class StagedOutlineHost(ManuscriptHost):
+    capability = StagedOutline
+    queue = "cap.paper-orchestra.outline-v3"
+
+
+class StagedOutline31Host(ManuscriptHost):
+    capability = StagedOutline31
+    queue = "cap.paper-orchestra.outline-v3-1"
+
+
 async def main():
-    hosts = {"factcheck": FactcheckHost, "outline": OutlineHost, "materials": MaterialsHost}
+    hosts = {
+        "factcheck": FactcheckHost,
+        "outline": OutlineHost,
+        "materials": MaterialsHost,
+        "staged-outline": StagedOutlineHost,
+        "staged-outline-3.1": StagedOutline31Host,
+    }
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", nargs="?", choices=hosts, default="factcheck")
     operation = parser.parse_args().operation

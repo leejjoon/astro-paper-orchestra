@@ -11,7 +11,11 @@ from scicollab.worker_sdk import (
 )
 from temporalio.exceptions import ApplicationError
 
-from integrations.scicollab.outline_schema import OUTLINE_SCHEMA, valid_outline
+from integrations.scicollab.outline_schema import (
+    OUTLINE_SCHEMA,
+    outline_issue,
+    valid_outline,
+)
 from integrations.scicollab.worker import Outline, OutlineHost
 
 FIXTURE = Path(__file__).resolve().parents[3] / "design/examples/outline"
@@ -61,6 +65,23 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
     async def execute(self):
         cap, ctx = self.host.context_for(self.env)
         return (await cap.execute(ctx)).model_dump(by_alias=True)
+
+    async def test_validation_issue_never_exposes_reply_values(self):
+        plan = self.result.structured
+        self.assertEqual(
+            outline_issue({**plan, "secret": "text"}), ("root", "schema_additionalProperties")
+        )
+        link = plan["section_plan"][0]["subsections"][0]["claim_links"][0]
+        link["evidence_ids"] = ["secret"]
+        self.assertEqual(outline_issue(plan, {}), ("claim_links.evidence_ids", "unknown_evidence"))
+        link["evidence_ids"] = ["secret", "secret"]
+        with self.assertRaises(ApplicationError) as caught:
+            await self.execute()
+        self.assertEqual(
+            tuple(caught.exception.details),
+            ("section_plan.0.subsections.0.claim_links.0.evidence_ids", "invalid_ids"),
+        )
+        self.transport.write_artifact_bytes.assert_not_awaited()
 
     async def test_candidate_preserves_base_and_only_consumes_declared_materials(self):
         t = self.transport

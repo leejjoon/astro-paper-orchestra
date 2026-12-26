@@ -4,7 +4,7 @@ import re
 
 from jsonschema import Draft202012Validator
 
-from methods.claims import valid_links
+from methods.claims import ClaimIssue, claim_rows
 
 
 def record(**fields):
@@ -34,7 +34,18 @@ OUTLINE_SCHEMA = record(
             data_source=choices("idea.md", "experimental_log.md", "both"),
             objective=TEXT,
             aspect_ratio=choices(
-                "1:1", "1:4", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"
+                "1:1",
+                "1:4",
+                "2:3",
+                "3:2",
+                "3:4",
+                "4:1",
+                "4:3",
+                "4:5",
+                "5:4",
+                "9:16",
+                "16:9",
+                "21:9",
             ),
         )
     ),
@@ -77,25 +88,46 @@ OUTLINE_SCHEMA = record(
 _VALIDATOR = Draft202012Validator(OUTLINE_SCHEMA)
 
 
-def valid_outline(value, index=None) -> bool:
-    """Also enforce constraints outside the gateway's JSON Schema subset."""
+def schema_issue(validator, value):
+    """Never include an instance, unexpected property name or validator message."""
+    error = next(validator.iter_errors(value), None)
+    if error:
+        # All object schemas here have fixed property names. Additional keys
+        # fail at the containing object, without entering the path.
+        path = list(error.absolute_path)
+        if error.validator == "required":
+            path.append(next(k for k in error.validator_value if k not in error.instance))
+        return ".".join(map(str, path)) or "root", "schema_" + error.validator
 
-    def populated(item):
+
+def outline_issue(value, index=None):
+    """Report the first failed field and rule using only schema paths and fixed labels."""
+
+    def empty(item, path):
         if isinstance(item, str):
-            return bool(item.strip()) and "\x00" not in item
-        if isinstance(item, list):
-            return bool(item) and all(populated(x) for x in item)
-        return all(
-            (k in {"plotting_plan", "citation_hints", "evidence_ids"} and v == []) or populated(v)
-            for k, v in item.items()
-        )
+            return None if item.strip() and "\x00" not in item else (path, "invalid_text")
+        if isinstance(item, list) and not item:
+            return path, "empty_list"
+        for key, child in enumerate(item) if isinstance(item, list) else item.items():
+            if key in {"plotting_plan", "citation_hints", "evidence_ids"} and child == []:
+                continue
+            if issue := empty(child, f"{path}.{key}"):
+                return issue
 
-    if not _VALIDATOR.is_valid(value) or not populated(value):
-        return False
-    if not valid_links(value, index):
-        return False
-    # The local plotting step uses figure IDs in filenames.
+    if issue := schema_issue(_VALIDATOR, value) or empty(value, "root"):
+        return issue
+    try:
+        for _, _, link in claim_rows(value):
+            if index is not None and any(k not in index for k in link["evidence_ids"]):
+                return "claim_links.evidence_ids", "unknown_evidence"
+    except ClaimIssue as exc:
+        return exc.field, exc.rule
     names = [p["figure_id"] for p in value["plotting_plan"]]
-    return len(names) == len(set(names)) and all(
+    if len(names) != len(set(names)) or not all(
         re.fullmatch(r"[A-Za-z0-9_-]{1,128}", name) for name in names
-    )
+    ):
+        return "plotting_plan.figure_id", "invalid_or_duplicate"
+
+
+def valid_outline(value, index=None) -> bool:
+    return outline_issue(value, index) is None

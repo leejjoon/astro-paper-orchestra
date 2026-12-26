@@ -28,6 +28,8 @@ from integrations.scicollab.worker import (
     MaterialsReview,
     Outline,
     OutlineHost,
+    StagedOutline31Host,
+    StagedOutlineHost,
 )
 from utils.factcheck import format_report
 
@@ -357,7 +359,9 @@ def outline_provider():
 
 @pytest.mark.skipif(os.getenv("SCICOLLAB_TEST_K3S") != "1", reason="requires local K3s fixtures")
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["candidate", "lost"])
+@pytest.mark.parametrize(
+    "scenario", ["candidate", "lost", "staged", "staged-lost", "staged-31", "staged-31-lost"]
+)
 async def test_connected_outline(
     identities, workspace, admin, worker_identity, outline_provider, caplog, scenario
 ):
@@ -372,13 +376,43 @@ async def test_connected_outline(
     path = f"/api/v1/workspaces/{workspace}"
     headers = {"Authorization": "Bearer " + owner, "X-Workspace-ID": workspace}
     provider, fake = outline_provider
+    staged = scenario.startswith("staged")
+    count = 2 if staged else 1
+    host_type = StagedOutlineHost if staged else OutlineHost
+    v31 = scenario.startswith("staged-31")
+    if v31:
+        host_type = StagedOutline31Host
+    cap = host_type.capability.meta.id
+    if staged:
+        if fake is None:
+            pytest.skip("Staged live trials require the isolated benchmark.")
+        from integrations.scicollab.tests.test_staged_outline import body as body_reply
+        from integrations.scicollab.tests.test_staged_outline import research
+
+        (model,) = provider.config.models
+        model = model.model_copy(update={"capabilities": {cap}})
+        provider.config = provider.config.model_copy(update={"models": (model,)})
+
+        async def respond(request):
+            if request.method == "POST":
+                reply = research() if fake.calls else body_reply()
+                if v31:
+                    if fake.calls:
+                        del reply["overview"]
+                    else:
+                        reply["sections"]["s2"]["author_question"] = "How were errors estimated"
+                fake.content = json.dumps(reply)
+                if fake.calls and scenario.endswith("lost"):
+                    fake.mode = "lost"
+            return await fake(request)
+
+        provider._transport = httpx.MockTransport(respond)
     if scenario == "lost":
         if fake is None:
             pytest.skip("Only simulate lost responses on the synthetic provider.")
         fake.mode = "lost"
     gateway = Gateway([provider], Fernet.generate_key())
     revision = os.environ["PAPER_ORCHESTRA_REVISION"]
-    cap = Outline.meta.id
 
     class Interrupted(ManuscriptTransport):
         attempts = 0
@@ -386,7 +420,7 @@ async def test_connected_outline(
         async def generate(self, envelope, payload):
             self.attempts += 1
             result = await super().generate(envelope, payload)
-            if fake and self.attempts == 1:
+            if fake and self.attempts == count:
                 raise ApplicationError("Simulated interruption after inference")
             return result
 
@@ -396,7 +430,7 @@ async def test_connected_outline(
         httpx.AsyncClient(trust_env=False) as blobs,
         aclosing(Interrupted(url)) as transport,
     ):
-        host = OutlineHost(transport, revision, workspace)
+        host = host_type(transport, revision, workspace)
         assignment = {"workerId": "paper", "taskQueue": workspace, "minimumRole": "EDITOR"}
         (
             await user.put("/api/v1/admin/capabilities/" + cap, headers=admin, json=assignment)
@@ -443,15 +477,15 @@ async def test_connected_outline(
                 run = await wait_run(user, rid)
             async with services.records(workspace, "", False) as db:
                 calls = await db.values("llm_calls")
-                if scenario == "lost":
-                    assert fake.calls == transport.attempts == 1
-                    assert [r["state"] for r in calls] == ["UNKNOWN"]
+                if scenario.endswith("lost"):
+                    assert fake.calls == transport.attempts == count
+                    assert sorted(r["state"] for r in calls) == ["COMPLETED"] * (count - 1) + ["UNKNOWN"]
                     assert run["status"] == "FAILED" and not run["outputArtifacts"]
                     assert run["costAccounting"]["reservedUsd"] > 0
-                    assert run["costAccounting"]["tokenCostUsd"] == 0
+                    assert run["costAccounting"]["tokenCostUsd"] == 0.000016 * (count - 1)
                     assert not any(a["producerRunId"] for a in await db.values("artifacts"))
                     return
-                if [r["state"] for r in calls] != ["COMPLETED"]:
+                if [r["state"] for r in calls] != ["COMPLETED"] * count:
                     print("Gateway call", rid, [(r["state"], r["updatedAt"]) for r in calls])
                     pytest.fail(
                         "Outline model call did not complete. Check gateway status before resubmitting."
@@ -460,7 +494,7 @@ async def test_connected_outline(
                 assert not await db.values("llm_responses")
             assert run["status"] == "SUCCEEDED"
             if fake:
-                assert transport.attempts == 2 and fake.calls == 1
+                assert transport.attempts == 2 * count and fake.calls == count
             (bid,) = run["outputArtifacts"]
             cid = run["resultSummary"]["candidateId"]
             assert run["resultSummary"] == {"candidateId": cid, "bundleArtifactId": bid}
@@ -475,14 +509,24 @@ async def test_connected_outline(
                     "4",
                     "2",
                 }
-                assert json.loads(plan) == json.loads(fake.content)
+                if v31:
+                    assert bundle["stagedVersion"] == "3.1"
+                    assert bundle["questionRepairs"] == ["outline-body-1.sections.s2.author_question"]
+                if staged:
+                    assert [c["callId"] for c in bundle["calls"]] == [
+                        "outline-body-1",
+                        "outline-research-1",
+                    ]
+                    assert {c["callId"] for c in calls} == {c["callId"] for c in bundle["calls"]}
+                else:
+                    assert json.loads(plan) == json.loads(fake.content)
             child, parents = await download_artifact(user, blobs, rid, cid)
             assert parents == [sid, oid]
             assert json.loads(child) == {**base, "parentSnapshotId": sid, "outline": oid}
             usage = bundle["usage"]
             accounting = run["costAccounting"]
             assert accounting["reservedUsd"] == 0
-            assert accounting["tokenCostUsd"] == usage["costUsd"] == (0.000016 if fake else 0)
+            assert accounting["tokenCostUsd"] == usage["costUsd"] == (0.000016 * count if fake else 0)
             for key in ("provider", "model", "inputTokens", "outputTokens"):
                 assert accounting[key] == usage[key]
             history = await services.temporal.get_workflow_handle(rid).fetch_history()

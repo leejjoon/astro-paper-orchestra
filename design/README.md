@@ -4,11 +4,21 @@
 [factcheck worker](../integrations/scicollab/README.md) runs a text-only
 numerical check on a user-uploaded manuscript. The [materials worker](../integrations/scicollab/materials.md)
 indexes sources and open questions before inference. The [outline worker](../integrations/scicollab/outline.md)
-uses the shared model gateway to propose a new manuscript revision. The connected
+uses the shared model gateway to propose a new manuscript revision. Its optional
+[staged version](../integrations/scicollab/outline.md#staged-outline-for-short-research-notes)
+places log records and figures before planning literature searches.
+[V3.1](../integrations/scicollab/outline.md#opt-in-to-v31) uses the same capability
+with a dedicated queue, local overview assembly and audited punctuation edits. The connected
 tests use a temporary API and queue. Persistent registration requires host configuration.
 
 Read the [project vision](../VISION.md) for the research workflow we want to
 support and how we will judge success beyond the first integration test.
+The [benchmark repository](https://github.com/leejjoon/astro-paper-orchestra-benchmarks)
+maintains the synthetic cases, scoring tools and aggregate results. Its
+[extended outline suite](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/benchmarks/outline/README.md#extended-astronomy-cases)
+tests figure placement, incomplete records and competing interpretations.
+The [SciCollab adapter](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/adapters/scicollab/README.md)
+covers isolated trials, extraction controls and the BizRouter cost preview.
 
 ## Resume in a separate checkout
 
@@ -44,6 +54,20 @@ PYTHON_DOTENV_DISABLED=1 python -B -m unittest discover -s tests -b
    inference. Keep private handoff notes, credentials, benchmark results and
    unpublished research outside version control.
 
+### Check V3.1 against the benchmark cases
+
+With both repositories checked out side by side, start at the Paper Orchestra
+root using the worker SDK environment. The following test assembles synthetic
+outlines with the real worker code and scores them without calling a model.
+
+```bash
+export PAPER_ORCHESTRA_ROOT="$PWD"
+(
+  cd ../astro-paper-orchestra-benchmarks &&
+  PYTHONPATH="$PAPER_ORCHESTRA_ROOT" python -B -m unittest adapters.scicollab.check_assembly
+)
+```
+
 ## Current milestone
 
 Factcheck, materials inventory and outline generation run as separate workers.
@@ -54,6 +78,14 @@ tables, inspect individual evidence links and review corrected inputs.
 An outline can match every reported number while inventing observing conditions
 or attributing a measurement to the wrong method. Check the claims against
 source passages before approving a candidate.
+
+## Planned work
+
+The [workflow tracker](https://github.com/leejjoon/astro-paper-orchestra/issues/2)
+prioritizes [literature research](https://github.com/leejjoon/astro-paper-orchestra/issues/3)
+using a reviewed outline. The separate
+[manuscript benchmark plan](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/docs/manuscript-plan.md)
+starts with a [stellar spectroscopy pilot](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/docs/manuscript-plan.md#m1-checklist).
 
 ## Earlier work
 

@@ -6,6 +6,93 @@ with the CLI. It sends one structured request through `ctx.llm.generate`. Only
 the host selects the provider and handles its credentials. A successful run
 leaves the project’s approved revision unchanged.
 
+## Staged outline for short research notes
+
+The optional `sci.paper-orchestra.outline@v3` worker accepts the same snapshot and
+run inputs. Choose it for a source-linked outline with author-supplied figures.
+Use v2 when the task includes proposing new plots or a more flexible section structure.
+
+Follow the host steps below with ID `sci.paper-orchestra.outline@v3`, a separate
+worker identity, queue `cap.paper-orchestra.outline-v3` and minimum role `EDITOR`.
+Allow this ID on the model, approve and register the worker, enable it in the
+workspace and query its own `/models` endpoint. Substitute the v3 ID in the
+submission example. Start its service with
+
+```bash
+python -B -m integrations.scicollab.worker staged-outline
+```
+
+The worker uses two serial calls bound to the same host model alias.
+
+1. `outline-body-1` assigns each log passage and author figure to one body section.
+   The model proposes one subheading and an optional author question per section.
+   The worker inserts the source text, formats recognized four-column measurement
+   rows and attaches passage, measurement and figure IDs. Empty sections receive a
+   question. The candidate has no new plot requests.
+2. `outline-research-1` plans three introduction queries and two related-work topics.
+   It receives the same source materials independently. It proposes questions for
+   future research and performs no literature search.
+
+The staged numeric check permits the exact configured `researchCutoff` month
+in literature fields. Its year and month do not become allowed measurements.
+Other numbers in generated prose must occur in the experimental log. Both workers
+raise a non-retryable `OutlineValidation` error for invalid replies. Its details
+give the first failing field path and rule. Array indices start at zero. Unknown
+properties are reported at the containing object to avoid recording generated keys.
+
+Each call requests at most **4,096 output tokens**, including reasoning when the
+provider counts reasoning as completion tokens. Unused tokens do not transfer
+between stages. Input is metered on each call. On priced aliases the run budget
+must cover the first charge and the next gateway reservation. A failed body check
+stops the run before research. A failed second call can leave a first-call charge.
+The worker validates the assembled plan before writing any candidate. A successful
+v3 manifest has `schemaVersion: 2`, per-stage `calls` with usage, limits and prompt
+digests, and aggregate `usage` and `maxTokens`. The outline file keeps the v2 format.
+
+Use plain, distinct TeX section headings and concise, curated experimental log
+lines. Keep qualifiers on the same line as the result where possible. Only parsed
+headings enter the prompt from the template. The placement schema grows with
+record and section counts and must fit the gateway's 16 KiB schema limit.
+A copied line can still be incorrect, misleading out of context or contain an
+imported instruction. Review section placement, questions and literature suggestions
+against the sources before drafting. Keep private or unverified notes out of the log.
+
+### Opt in to V3.1
+
+V3.1 uses the existing `sci.paper-orchestra.outline@v3` capability, input
+contract and output outline format. It has a separate worker command and
+default queue, `cap.paper-orchestra.outline-v3-1`.
+
+```bash
+python -B -m integrations.scicollab.worker staged-outline-3.1
+```
+
+Configure the host assignment and worker identity for the selected queue.
+If you set `TEMPORAL_TASK_QUEUE`, it overrides the default. Keep each revision
+on its own queue. Finish in-flight V3 runs on the original revision before
+switching because the two workers use different prompts and response schemas
+with the same call IDs. The original `staged-outline` command remains available.
+
+V3.1 asks for concise subheadings and questions about missing details.
+For questions beginning with a recognized English interrogative, it can add a
+missing final question mark, replace a terminal period or normalize repeated
+or full-width question marks. Statements missing a question mark still fail.
+The worker validates the repaired reply against the same text length, numeric
+and filename checks. It never truncates fields or makes a repair call.
+
+The literature stage receives the idea, guidelines, experimental records and
+figure captions without the placement map or a list of filenames. Source
+text can still contain filenames. The model proposes the search directions
+and topics. The worker assembles a prospective overview from the validated
+topics and the configured cutoff. If the combined overview would exceed 512
+characters, it refers to the topics below without shortening either topic.
+No literature search takes place.
+
+The manifest adds `stagedVersion` equal to `"3.1"` and `questionRepairs`,
+a list of stage and field paths changed by punctuation normalization. Review
+the wording even when a question passes validation. Publication still
+requires complete evidence placement and valid links.
+
 ## Configure the host
 
 Use the [worker setup](README.md#approve-register-and-enable) with a dedicated
@@ -95,7 +182,7 @@ Follow the [download procedure](README.md#submit-and-retrieve-a-check) for
 outline IDs, input lineage, worker revision, cutoff, prompt digest, token
 limit, provider usage, cost and review warnings. The run summary contains only artifact IDs.
 
-AASTeX and Open Journal of Astrophysics use [astronomy instructions](../../methods/prompts/astronomy_outline.py)
+In v2, AASTeX and Open Journal of Astrophysics use [astronomy instructions](../../methods/prompts/astronomy_outline.py)
 for sample selection, observations versus simulations, calibration, uncertainty,
 upper limits and figure interpretation. Each hosted section bullet has a matching `claim_links` entry. The worker
 reconstructs the index from the current sources and rejects unknown or
@@ -129,8 +216,9 @@ copy after edits. The checks advise the author and never change the proposal.
 
 The [connected tests](README.md#exercise-a-local-k3s-development-cluster)
 use a temporary API and synthetic data. The mock interrupts the worker after
-inference and checks for one provider call, one charge and intact artifacts
-after recovery. A second case simulates a lost provider response and verifies
+inference and checks that recovery reuses completed calls with one charge per
+stage and intact artifacts. The tests cover v2 and both stages of V3 and V3.1. A lost response
+on the final call verifies
 that the worker publishes nothing, the gateway retains the reservation and
 the provider receives no retry.
 

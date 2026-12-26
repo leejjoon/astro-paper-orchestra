@@ -14,6 +14,11 @@ Acting like an orchestrated team of specialized agents, it handles outline gener
 **This fork helps researchers turn their own materials into manuscripts they can verify, one step at a time.**
 Read the [project vision and success criteria](VISION.md) or start with the
 [SciCollab integration handoff and offline factcheck example](design/README.md).
+Try the [staged outline worker](integrations/scicollab/outline.md#staged-outline-for-short-research-notes)
+for short research notes with source-linked results.
+Use the separate [astronomy benchmarks](https://github.com/leejjoon/astro-paper-orchestra-benchmarks)
+to score materials inventories and outlines offline or inspect the
+[published outline results](https://github.com/leejjoon/astro-paper-orchestra-benchmarks/blob/main/results/README.md).
 
 ## Key Features
 

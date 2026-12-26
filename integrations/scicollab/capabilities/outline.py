@@ -15,18 +15,30 @@ from methods.materials import inventory
 from methods.outline import outline_parts, review_warnings
 
 from ..artifacts import artifact_errors, invalid, read_materials
-from ..outline_schema import OUTLINE_SCHEMA, valid_outline
+from ..outline_schema import OUTLINE_SCHEMA, outline_issue
 from ..schemas import OutlineInput, OutlineOutput
 
 CALL_ID = "outline-1"
 MAX_TOKENS = 8192
 
 
-async def prepare(ctx):
+class OutlineValidation(ApplicationError):
+    """Only controlled field names and rule identifiers enter error details."""
+
+    def __init__(self, message, field, rule):
+        super().__init__(message, field, rule, type="OutlineValidation", non_retryable=True)
+
+
+async def sources(ctx):
     snapshot, ids, figures, materials = await read_materials(ctx, for_outline=True)
     records = inventory(
         idea=materials["idea"], experimental_log=materials["experimental_log"], user_figures=figures
     )
+    return snapshot, ids, figures, materials, records
+
+
+async def prepare(ctx):
+    snapshot, ids, figures, materials, records = await sources(ctx)
     instructions, *parts = outline_parts(
         records=records,
         **materials,
@@ -64,15 +76,36 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
     async def _run(self, ctx):
         snapshot, inputs, figures, materials, records, messages = await prepare(ctx)
         result = await ctx.llm.generate(
-            call_id=CALL_ID, messages=messages, max_tokens=MAX_TOKENS, response_schema=OUTLINE_SCHEMA
+            call_id=CALL_ID,
+            messages=messages,
+            max_tokens=MAX_TOKENS,
+            response_schema=OUTLINE_SCHEMA,
         )
-        index = evidence_index(records)
-        if not valid_outline(result.structured, index):
-            raise ApplicationError("Invalid outline plan.", non_retryable=True)
+        return await self.publish(
+            ctx,
+            snapshot,
+            inputs,
+            figures,
+            materials,
+            records,
+            result.structured,
+            {
+                "schemaVersion": 1,
+                "systemPromptSha256": hashlib.sha256(messages[0]["content"].encode()).hexdigest(),
+                "callId": CALL_ID,
+                "maxTokens": MAX_TOKENS,
+                "usage": result.model_dump(
+                    by_alias=True, exclude={"text", "structured", "function_call"}
+                ),
+            },
+        )
 
-        plan = await ctx.artifacts.put_json(
-            name="outline.json", data=result.structured, derived_from=inputs
-        )
+    async def publish(self, ctx, snapshot, inputs, figures, materials, records, outline, generation):
+        index = evidence_index(records)
+        if issue := outline_issue(outline, index):
+            raise OutlineValidation("Invalid outline plan.", *issue)
+
+        plan = await ctx.artifacts.put_json(name="outline.json", data=outline, derived_from=inputs)
         sid = ctx.inputs.snapshot_id
         child = snapshot.model_dump(by_alias=True, exclude_unset=True)
         child.update(parentSnapshotId=sid, outline=plan.id)
@@ -82,7 +115,7 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
         manifest = await ctx.artifacts.put_json(
             name="manifest.json",
             data={
-                "schemaVersion": 1,
+                **generation,
                 "capabilityId": self.meta.id,
                 "implementationRevision": self.revision,
                 "snapshotId": sid,
@@ -90,15 +123,11 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
                 "outlineId": plan.id,
                 "inputArtifactIds": inputs,
                 "researchCutoff": ctx.inputs.research_cutoff,
-                "systemPromptSha256": hashlib.sha256(messages[0]["content"].encode()).hexdigest(),
-                "callId": CALL_ID,
-                "maxTokens": MAX_TOKENS,
-                "usage": result.model_dump(by_alias=True, exclude={"text", "structured"}),
                 "evidence": index,
                 "warnings": [
                     {"where": where, "message": message}
                     for where, message in review_warnings(
-                        result.structured,
+                        outline,
                         figures,
                         records=records,
                         template=materials["template"],

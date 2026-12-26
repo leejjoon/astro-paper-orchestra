@@ -9,6 +9,15 @@ class InvalidClaimLinks(ValueError):
     """A generated plan cannot be traced to the supplied sources."""
 
 
+class ClaimIssue(ValueError):
+    """Report a failed constraint without embedding any generated text."""
+
+    def __init__(self, field, rule, message):
+        super().__init__(message)
+        self.field = field
+        self.rule = rule
+
+
 # Direct readers to check recurring unsupported details from astronomy trials.
 # A matching phrase still requires author interpretation.
 DETAILS = re.compile(
@@ -24,16 +33,18 @@ def claim_rows(plan):
     for i, section in enumerate(plan["section_plan"], 1):
         for j, sub in enumerate(section["subsections"], 1):
             bullets = sub["content_bullets"]
+            path = f"section_plan.{i - 1}.subsections.{j - 1}.claim_links"
             links = sub.get("claim_links")
             if not isinstance(links, list) or len(links) != len(bullets):
-                raise ValueError("Expected one claim link per bullet.")
+                raise ClaimIssue(path, "bullet_count_mismatch", "Expected one claim link per bullet.")
             for k, (text, link) in enumerate(zip(bullets, links), 1):
+                field = f"{path}.{k - 1}"
                 if not isinstance(link, dict) or link.get("kind") not in (
                     "source",
                     "derived",
                     "question",
                 ):
-                    raise ValueError("Invalid claim kind.")
+                    raise ClaimIssue(field + ".kind", "invalid_kind", "Invalid claim kind.")
                 ids = link.get("evidence_ids")
                 if (
                     not isinstance(ids, list)
@@ -41,9 +52,15 @@ def claim_rows(plan):
                     or len(ids) != len(set(ids))
                     or (not ids and link["kind"] != "question")
                 ):
-                    raise ValueError("Expected distinct evidence IDs for every claim.")
+                    raise ClaimIssue(
+                        field + ".evidence_ids",
+                        "invalid_ids",
+                        "Expected distinct evidence IDs for every claim.",
+                    )
                 if link["kind"] == "question" and not text.rstrip().endswith("?"):
-                    raise ValueError("Author questions must end with a question mark.")
+                    raise ClaimIssue(
+                        field, "question_mark", "Author questions must end with a question mark."
+                    )
                 yield f"outline: section {i}, subsection {j}, bullet {k}", text, link
 
 
