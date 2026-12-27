@@ -62,16 +62,28 @@ For each new plot set plot_type to "plot" or "diagram" and data_source to exactl
 }
 """
 
-CLAIM_INSTRUCTIONS = """
+BULLET_INSTRUCTIONS = """
+Use the supplied evidence index. Each content_bullets item is a single object with
+text, kind, primary_evidence_id and additional_evidence_ids. Put one claim in text.
+Choose the most relevant supporting ID as primary_evidence_id. List any other
+supporting IDs once in additional_evidence_ids, excluding the primary ID.
+Use [] for no additional evidence. Only an unsupported author question may use
+"none" as primary_evidence_id with []. Never include IDs in prose.
+"""
+
+LINK_INSTRUCTIONS = """
 Use the supplied evidence index. For each subsection add claim_links in exactly the
 same order and count as content_bullets. Each link has kind and evidence_ids.
+Keep IDs in claim_links only. Only a question may have an empty evidence_ids array.
+"""
+
+CLAIM_INSTRUCTIONS = """
 - source: give the precise IDs supporting that bullet. Use p- for a passage, m- for
   each indexed measurement, and f- for a figure cited by filename. Copy IDs exactly.
   Preserve measurement spelling and write 'value unit for method' or 'method: value unit'.
 - derived: cite the inputs and explain the calculation explicitly in the bullet.
-- question: ask the author a direct question ending in '?'. Only a question may
-  have an empty evidence_ids array. Do not fill gaps with plausible assumptions.
-Keep IDs in claim_links only. Do not infer instrument properties, noise, sampling,
+- question: ask the author a direct question ending in '?'. Do not fill gaps with plausible assumptions.
+Do not infer instrument properties, noise, sampling,
 calibration, error bars, or absence of effects from silence. Phrase literature gaps
 as search questions in intro_related_work_plan. Keep research plans free of results.
 Respect the requested bullet limit across all subsections of each section.

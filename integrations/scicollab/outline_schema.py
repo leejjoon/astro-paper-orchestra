@@ -1,5 +1,6 @@
 """Closed JSON schema for the gateway and the local outline.json consumers."""
 
+import json
 import re
 
 from jsonschema import Draft202012Validator
@@ -25,8 +26,9 @@ def choices(*items):
 
 
 TEXT = {"type": "string"}
-OUTLINE_SCHEMA = record(
-    plotting_plan=array(
+CLAIM_KIND = choices("source", "derived", "question")
+_COMMON = {
+    "plotting_plan": array(
         record(
             figure_id=TEXT,
             title=TEXT,
@@ -49,7 +51,7 @@ OUTLINE_SCHEMA = record(
             ),
         )
     ),
-    intro_related_work_plan=record(
+    "intro_related_work_plan": record(
         introduction_strategy=record(
             hook_hypothesis=TEXT,
             problem_gap_hypothesis=TEXT,
@@ -69,22 +71,41 @@ OUTLINE_SCHEMA = record(
             ),
         ),
     ),
-    section_plan=array(
-        record(
-            section_title=TEXT,
-            subsections=array(
-                record(
-                    subsection_title=TEXT,
-                    content_bullets=array(TEXT),
-                    claim_links=array(
-                        record(kind=choices("source", "derived", "question"), evidence_ids=array(TEXT))
-                    ),
-                    citation_hints=array(TEXT),
-                )
-            ),
-        )
-    ),
+}
+
+
+def _outline_schema(**bullet_fields):
+    subsection = record(subsection_title=TEXT, **bullet_fields, citation_hints=array(TEXT))
+    return record(
+        **_COMMON,
+        section_plan=array(record(section_title=TEXT, subsections=array(subsection))),
+    )
+
+
+def _generation_schema(primary, additional):
+    bullet = record(
+        text=TEXT,
+        kind=CLAIM_KIND,
+        primary_evidence_id=primary,
+        additional_evidence_ids=array(additional),
+    )
+    return _outline_schema(content_bullets=array(bullet))
+
+
+def generation_schema(index):
+    """Constrain copied IDs when the full index fits the gateway's schema limit."""
+    if index:
+        schema = _generation_schema(choices(*index, "none"), choices(*index))
+        if len(json.dumps(schema)) <= 16384:
+            return schema
+    return _generation_schema(TEXT, TEXT)
+
+
+OUTLINE_SCHEMA = _outline_schema(
+    content_bullets=array(TEXT),
+    claim_links=array(record(kind=CLAIM_KIND, evidence_ids=array(TEXT))),
 )
+_GENERATION_VALIDATOR = Draft202012Validator(_generation_schema(TEXT, TEXT))
 _VALIDATOR = Draft202012Validator(OUTLINE_SCHEMA)
 
 
@@ -98,6 +119,10 @@ def schema_issue(validator, value):
         if error.validator == "required":
             path.append(next(k for k in error.validator_value if k not in error.instance))
         return ".".join(map(str, path)) or "root", "schema_" + error.validator
+
+
+def generation_issue(value):
+    return schema_issue(_GENERATION_VALIDATOR, value)
 
 
 def outline_issue(value, index=None):

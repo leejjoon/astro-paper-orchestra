@@ -15,7 +15,7 @@ from methods.materials import inventory
 from methods.outline import outline_parts, review_warnings
 
 from ..artifacts import artifact_errors, invalid, read_materials
-from ..outline_schema import OUTLINE_SCHEMA, outline_issue
+from ..outline_schema import generation_issue, generation_schema, outline_issue
 from ..schemas import OutlineInput, OutlineOutput
 
 CALL_ID = "outline-1"
@@ -27,6 +27,39 @@ class OutlineValidation(ApplicationError):
 
     def __init__(self, message, field, rule):
         super().__init__(message, field, rule, type="OutlineValidation", non_retryable=True)
+
+
+def unpack_outline(reply):
+    """Project each validated bullet into the two arrays expected by existing readers."""
+    if issue := generation_issue(reply):
+        raise OutlineValidation("Invalid outline response.", *issue)
+
+    def link(bullet):
+        primary = bullet["primary_evidence_id"]
+        extra = bullet["additional_evidence_ids"]
+        if primary == "none":
+            if bullet["kind"] != "question" or extra:
+                raise OutlineValidation("Invalid outline plan.", "primary_evidence_id", "invalid_ids")
+            ids = []
+        else:
+            ids = [primary, *extra]
+        return {"kind": bullet["kind"], "evidence_ids": ids}
+
+    def unpack(sub):
+        bullets = sub["content_bullets"]
+        return {
+            **sub,
+            "content_bullets": [b["text"] for b in bullets],
+            "claim_links": [link(b) for b in bullets],
+        }
+
+    return {
+        **reply,
+        "section_plan": [
+            {**section, "subsections": [unpack(sub) for sub in section["subsections"]]}
+            for section in reply["section_plan"]
+        ],
+    }
 
 
 async def sources(ctx):
@@ -79,7 +112,7 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
             call_id=CALL_ID,
             messages=messages,
             max_tokens=MAX_TOKENS,
-            response_schema=OUTLINE_SCHEMA,
+            response_schema=generation_schema(evidence_index(records)),
         )
         return await self.publish(
             ctx,
@@ -88,7 +121,7 @@ class Outline(BaseCapability[OutlineInput, OutlineOutput]):
             figures,
             materials,
             records,
-            result.structured,
+            unpack_outline(result.structured),
             {
                 "schemaVersion": 1,
                 "systemPromptSha256": hashlib.sha256(messages[0]["content"].encode()).hexdigest(),

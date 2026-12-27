@@ -30,7 +30,9 @@ from methods.outline_review import (
 )
 from methods.prompts.astronomy_outline import (
     ASTRONOMY,
+    BULLET_INSTRUCTIONS,
     CLAIM_INSTRUCTIONS,
+    LINK_INSTRUCTIONS,
     LOCAL_FORMAT,
 )
 from methods.prompts.outline_agent import (
@@ -81,6 +83,7 @@ def outline_parts(
         if headings:
             instructions += f" The template has {len(headings)} body sections. Do not merge them."
     if structured or astronomy:
+        instructions += BULLET_INSTRUCTIONS if structured else LINK_INSTRUCTIONS
         instructions += CLAIM_INSTRUCTIONS
         if records is None:
             records = inventory(idea=idea, experimental_log=experimental_log, user_figures=user_figures)

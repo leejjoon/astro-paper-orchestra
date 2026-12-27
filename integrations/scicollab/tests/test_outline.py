@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+from jsonschema import Draft202012Validator
 from scicollab.worker_sdk import (
     GenerationResult,
     InMemoryMockTransport,
@@ -12,7 +13,7 @@ from scicollab.worker_sdk import (
 from temporalio.exceptions import ApplicationError
 
 from integrations.scicollab.outline_schema import (
-    OUTLINE_SCHEMA,
+    generation_schema,
     outline_issue,
     valid_outline,
 )
@@ -26,6 +27,22 @@ FILES = {
     "guidelines": "guidelines.md",
     "figuresInfo": "figures_info.json",
 }
+
+
+def example_reply():
+    plan = json.loads((FIXTURE / "outline.json").read_text())
+    for section in plan["section_plan"]:
+        for sub in section["subsections"]:
+            sub["content_bullets"] = [
+                {
+                    "text": text,
+                    "kind": link["kind"],
+                    "primary_evidence_id": link["evidence_ids"][0],
+                    "additional_evidence_ids": link["evidence_ids"][1:],
+                }
+                for text, link in zip(sub["content_bullets"], sub.pop("claim_links"), strict=True)
+            ]
+    return plan
 
 
 class OutlineTests(unittest.IsolatedAsyncioTestCase):
@@ -51,7 +68,7 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
             context_refs={"artifactIds": [*self.ids, "previous", "draft", "prior", "unrelated"]},
         )
         self.result = GenerationResult(
-            json=json.loads((FIXTURE / "outline.json").read_text()),
+            json=example_reply(),
             provider="test",
             model="test-1",
             inputTokens=8,
@@ -66,15 +83,37 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         cap, ctx = self.host.context_for(self.env)
         return (await cap.execute(ctx)).model_dump(by_alias=True)
 
+    def test_gateway_schema_selects_only_supplied_ids_and_fits_large_indexes(self):
+        reply = example_reply()
+        ids = {
+            key: {}
+            for section in reply["section_plan"]
+            for sub in section["subsections"]
+            for b in sub["content_bullets"]
+            for key in [b["primary_evidence_id"], *b["additional_evidence_ids"]]
+        }
+        validator = Draft202012Validator(generation_schema(ids))
+        self.assertTrue(validator.is_valid(reply))
+        bullet = reply["section_plan"][0]["subsections"][0]["content_bullets"][0]
+        bullet["primary_evidence_id"] = "unknown"
+        self.assertFalse(validator.is_valid(reply))
+        bullet["primary_evidence_id"] = next(iter(ids))
+        bullet["additional_evidence_ids"] = ["unknown"]
+        self.assertFalse(validator.is_valid(reply))
+        large = {f"p-{i:012x}": {} for i in range(1000)}
+        self.assertEqual(generation_schema(large), generation_schema({}))
+        self.assertLessEqual(len(json.dumps(generation_schema(large))), 16384)
+
     async def test_validation_issue_never_exposes_reply_values(self):
-        plan = self.result.structured
+        plan = json.loads((FIXTURE / "outline.json").read_text())
         self.assertEqual(
             outline_issue({**plan, "secret": "text"}), ("root", "schema_additionalProperties")
         )
         link = plan["section_plan"][0]["subsections"][0]["claim_links"][0]
         link["evidence_ids"] = ["secret"]
         self.assertEqual(outline_issue(plan, {}), ("claim_links.evidence_ids", "unknown_evidence"))
-        link["evidence_ids"] = ["secret", "secret"]
+        bullet = self.result.structured["section_plan"][0]["subsections"][0]["content_bullets"][0]
+        bullet["additional_evidence_ids"] = [bullet["primary_evidence_id"]]
         with self.assertRaises(ApplicationError) as caught:
             await self.execute()
         self.assertEqual(
@@ -92,10 +131,12 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         _, payload = t.generate.await_args.args
         self.assertEqual(payload["callId"], "outline-1")
         self.assertIsNone(payload["model"])
-        self.assertEqual(payload["responseSchema"], OUTLINE_SCHEMA)
+        self.assertEqual(payload["maxTokens"], 8192)
         system, user = payload["messages"]
         self.assertIn("2026-10", system["content"])
         self.assertNotIn("Example Output:", system["content"])
+        self.assertIn("primary_evidence_id", system["content"])
+        self.assertNotIn("claim_links", system["content"])
         self.assertIn("Strict Knowledge Isolation", system["content"])
         self.assertIn("residuals.pdf", user["content"])
         for role in list(FILES)[:-1]:
@@ -103,8 +144,12 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(t.artifacts["base"]), self.base)
         bid, cid = result["bundleArtifactId"], result["candidateId"]
         bundle = json.loads(t.artifacts[bid])
+        self.assertEqual(payload["responseSchema"], generation_schema(bundle["evidence"]))
         oid = bundle["outlineId"]
-        self.assertEqual(json.loads(t.artifacts[oid]), self.result.structured)
+        self.assertEqual(
+            json.loads(t.artifacts[oid]), json.loads((FIXTURE / "outline.json").read_text())
+        )
+        self.assertEqual(self.result.structured, example_reply())
         self.assertEqual(
             json.loads(t.artifacts[cid]), {**self.base, "parentSnapshotId": "base", "outline": oid}
         )
@@ -160,7 +205,7 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
 
     def remove_figure_link(self):
         results = self.result.structured["section_plan"][1]["subsections"][0]
-        ids = results["claim_links"][0]["evidence_ids"]
+        ids = results["content_bullets"][0]["additional_evidence_ids"]
         ids[:] = [key for key in ids if not key.startswith("f-")]
 
     async def test_optional_figures_and_deterministic_request(self):
@@ -211,7 +256,7 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
             t.artifacts[key] = original
 
     async def test_reject_partial_or_unsafe_plans_without_publishing(self):
-        plan = self.result.structured
+        plan = json.loads((FIXTURE / "outline.json").read_text())
         plot = {
             "figure_id": "fig_sky",
             "title": "Sky",
@@ -221,6 +266,7 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
             "aspect_ratio": "4:3",
         }
         self.assertTrue(valid_outline({**plan, "plotting_plan": [plot]}))
+        plan = example_reply()
         for value in [
             None,
             {"sections": ["secret"]},
@@ -247,11 +293,8 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
         self.base["materials"].update(mustCite="private", mustCiteBib="private_bib")
         t.artifacts["base"] = json.dumps(self.base).encode()
         t.artifacts["template"] = b"\\documentclass{aastex701}\n" + t.artifacts["template"]
-        self.result.structured["section_plan"][0]["subsections"][0]["content_bullets"].append(
-            "First detection in 37 fields. See Equation 7."
-        )
-        links = self.result.structured["section_plan"][0]["subsections"][0]["claim_links"]
-        links.append(links[0])
+        bullets = self.result.structured["section_plan"][0]["subsections"][0]["content_bullets"]
+        bullets.append({**bullets[0], "text": "First detection in 37 fields. See Equation 7."})
         result = await self.execute()
         payload = t.generate.await_args.args[1]
         self.assertIn("telescope", payload["messages"][0]["content"])
@@ -268,19 +311,31 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_unknown_and_stale_links_reject_before_publication(self):
         t = self.transport
         sub = self.result.structured["section_plan"][1]["subsections"][0]
-        original = sub["claim_links"]
-        for links in (
+        original = sub["content_bullets"]
+        for bullets in (
             [],
-            original[:1],
-            [{"kind": "source", "evidence_ids": []}, original[1]],
-            [{"kind": "source", "evidence_ids": ["secret"]}, original[1]],
+            ["secret"],
+            [{"text": "secret", "kind": "source"}],
+            [{**original[0], "primary_evidence_id": "none", "additional_evidence_ids": []}],
+            [
+                {
+                    **original[0],
+                    "kind": "derived",
+                    "primary_evidence_id": "none",
+                    "additional_evidence_ids": [],
+                }
+            ],
+            [{**original[0], "kind": "question", "primary_evidence_id": "none"}],
+            [{**original[0], "kind": "question"}],
+            [{**original[0], "primary_evidence_id": "secret"}],
+            [{**original[0], "additional_evidence_ids": ["secret"]}],
         ):
-            sub["claim_links"] = links
+            sub["content_bullets"] = bullets
             with self.assertRaises(ApplicationError) as err:
                 await self.execute()
             self.assertTrue(err.exception.non_retryable)
-            self.assertNotIn("secret", str(err.exception))
-        sub["claim_links"] = original
+            self.assertNotIn("secret", str(err.exception.details))
+        sub["content_bullets"] = original
         t.artifacts["experimentalLog"] = t.artifacts["experimentalLog"].replace(b"4 counts", b"6 counts")
         with self.assertRaises(ApplicationError):
             await self.execute()
@@ -289,14 +344,15 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
     async def test_swapped_measurements_are_visible_only_in_manifest(self):
         t = self.transport
         sub = self.result.structured["section_plan"][1]["subsections"][0]
-        sub["content_bullets"][0] = (
+        sub["content_bullets"][0]["text"] = (
             "Use residuals.pdf for 12 spectra. Constant subtraction: 2 counts. Linear fit: 4 counts."
         )
         summary = await self.execute()
         bundle = json.loads(t.artifacts[summary["bundleArtifactId"]])
         index = bundle["evidence"]
         self.assertEqual(len(bundle["warnings"]), 2)
-        for key in sub["claim_links"][0]["evidence_ids"]:
+        bullet = sub["content_bullets"][0]
+        for key in [bullet["primary_evidence_id"], *bullet["additional_evidence_ids"]]:
             self.assertIn(key, index)
             self.assertIn(key, t.generate.await_args.args[1]["messages"][1]["content"])
             self.assertNotIn(key, str(summary))
@@ -307,8 +363,49 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unanswered_question_is_a_review_item(self):
         sub = self.result.structured["section_plan"][0]["subsections"][0]
-        sub["content_bullets"].append("What is the wavelength range?")
-        sub["claim_links"].append({"kind": "question", "evidence_ids": []})
+        sub["content_bullets"].append(
+            {
+                "text": "What is the wavelength range?",
+                "kind": "question",
+                "primary_evidence_id": "none",
+                "additional_evidence_ids": [],
+            }
+        )
         summary = await self.execute()
         bundle = json.loads(self.transport.artifacts[summary["bundleArtifactId"]])
         self.assertIn("Open question", str(bundle["warnings"]))
+        plan = json.loads(self.transport.artifacts[bundle["outlineId"]])
+        block = plan["section_plan"][0]["subsections"][0]
+        self.assertEqual(block["content_bullets"][-1], "What is the wavelength range?")
+        self.assertEqual(block["claim_links"][-1], {"kind": "question", "evidence_ids": []})
+
+    async def test_derived_bullet_preserves_primary_and_additional_ids_in_order(self):
+        bullet = self.result.structured["section_plan"][1]["subsections"][0]["content_bullets"][0]
+        bullet["kind"] = "derived"
+        bullet["text"] = "The difference is 4 counts minus 2 counts, or 2 counts."
+        summary = await self.execute()
+        files = self.transport.artifacts
+        bundle = json.loads(files[summary["bundleArtifactId"]])
+        plan = json.loads(files[bundle["outlineId"]])
+        block = plan["section_plan"][1]["subsections"][0]
+        self.assertEqual(block["content_bullets"][0], bullet["text"])
+        self.assertEqual(
+            block["claim_links"][0],
+            {
+                "kind": "derived",
+                "evidence_ids": [bullet["primary_evidence_id"], *bullet["additional_evidence_ids"]],
+            },
+        )
+
+    async def test_legacy_reply_with_parallel_arrays_is_rejected_before_writes(self):
+        plan = json.loads((FIXTURE / "outline.json").read_text())
+        sub = plan["section_plan"][1]["subsections"][0]
+        original = sub["claim_links"]
+        self.result.structured = plan
+        for links in (original[:1], []):
+            sub["claim_links"] = links
+            self.assertFalse(valid_outline(plan))
+            with self.assertRaises(ApplicationError) as caught:
+                await self.execute()
+            self.assertTrue(caught.exception.non_retryable)
+        self.transport.write_artifact_bytes.assert_not_awaited()

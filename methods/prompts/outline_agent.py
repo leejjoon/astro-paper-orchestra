@@ -86,7 +86,29 @@ You must output a single, valid JSON object with the following three top-level k
 
 # Structured-output clients supply the format separately. Keep the example
 # for the local CLI, which also supports models without schema enforcement.
-structured_outline_prompt = outline_instructions + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT
+structured_outline_prompt = (
+    """Plan an anonymous research paper for author review. Return a single JSON object.
+Follow the template and editorial guidelines. Use concise phrases and avoid repetition.
+Use only the supplied materials for scientific claims. Limit conclusions to the reported
+experiments. Ask the author about important gaps. Never invent measurements or references.
+
+In plotting_plan propose new plots or diagrams only where supported by the materials
+and needed beyond the supplied figures. Give each a unique descriptive ID, data source,
+objective, chart type and aspect ratio. Use an empty array if no new plot is needed.
+
+In intro_related_work_plan propose searches through {cutoff_date}. Use three to five
+specific queries on motivation, surveys and foundations. Group related work into two
+to four methods. Give each a focused search for prior work and possible limitations,
+and explain its relevance. Treat novelty and limitations as hypotheses to check.
+
+In section_plan use the template's body headings. Give each section one content block
+unless it needs subdivision. Ground each bullet in the supplied passages, measurements
+and figures. Include relevant limitations. Give specific citation_hints for methods,
+datasets and metrics that need attribution. Use search terms instead of guessing names
+or titles. Leave hints empty if no citations are needed.
+"""
+    + UNIVERSAL_NO_LEAKAGE_PROMPT
+)
 
 outline_agent_system_prompt = (
     outline_instructions

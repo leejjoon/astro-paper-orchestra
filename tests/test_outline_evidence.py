@@ -70,7 +70,11 @@ class EvidenceTests(unittest.TestCase):
                 user_figures=[],
                 structured=structured,
             )
-            self.assertIn("claim_links", parts[0])
+            if structured:
+                self.assertIn("text, kind, primary_evidence_id", parts[0])
+                self.assertNotIn("claim_links", parts[0])
+            else:
+                self.assertIn("claim_links", parts[0])
             self.assertEqual(json.loads(parts[-1].split("\n", 1)[1]), evidence_index(self.report))
         self.assertIn(first["id"], render_inventory(self.report))
 

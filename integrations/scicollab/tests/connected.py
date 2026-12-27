@@ -21,6 +21,7 @@ from temporalio.exceptions import ApplicationError
 
 from integrations.scicollab.artifacts import MAX_TEXT, ManuscriptTransport
 from integrations.scicollab.outline_schema import valid_outline
+from integrations.scicollab.tests.test_outline import example_reply
 from integrations.scicollab.worker import (
     Factcheck,
     FactcheckHost,
@@ -60,8 +61,8 @@ async def upload(user, blobs, path, name, content):
     return aid
 
 
-async def wait_run(user, rid):
-    async with asyncio.timeout(75):
+async def wait_run(user, rid, timeout=75):
+    async with asyncio.timeout(timeout):
         while True:
             run = (await user.get(f"/api/v1/runs/{rid}")).raise_for_status().json()["data"]
             if run["status"] in {"SUCCEEDED", "FAILED", "CANCELLED"}:
@@ -340,11 +341,12 @@ def outline_provider():
         return provider, None
 
     fake = Provider()
-    fake.content = (FIXTURE.parent / "outline/outline.json").read_text()
+    fake.content = json.dumps(example_reply())
     model = ModelConfig(
         alias="synthetic",
         model="test-model-1",
         capabilities={Outline.meta.id},
+        max_output_tokens=8192,
         price_version="test",
         input_limit=32768,
         input_nanos=1000,
@@ -363,7 +365,7 @@ def outline_provider():
     "scenario", ["candidate", "lost", "staged", "staged-lost", "staged-31", "staged-31-lost"]
 )
 async def test_connected_outline(
-    identities, workspace, admin, worker_identity, outline_provider, caplog, scenario
+    identities, workspace, admin, worker_identity, outline_provider, caplog, scenario, monkeypatch
 ):
     from cryptography.fernet import Fernet
     from scicollab.model_gateway import Gateway
@@ -383,6 +385,8 @@ async def test_connected_outline(
     if v31:
         host_type = StagedOutline31Host
     cap = host_type.capability.meta.id
+    llm = {"structuredOutput": True, "stages": [{"maxTokens": 4096 if staged else 8192}] * count}
+    monkeypatch.setenv("SCICOLLAB_WORKER_LLM", json.dumps({cap: llm}))
     if staged:
         if fake is None:
             pytest.skip("Staged live trials require the isolated benchmark.")
@@ -431,7 +435,7 @@ async def test_connected_outline(
         aclosing(Interrupted(url)) as transport,
     ):
         host = host_type(transport, revision, workspace)
-        assignment = {"workerId": "paper", "taskQueue": workspace, "minimumRole": "EDITOR"}
+        assignment = {"workerId": "paper", "taskQueue": workspace, "minimumRole": "EDITOR", "llm": llm}
         (
             await user.put("/api/v1/admin/capabilities/" + cap, headers=admin, json=assignment)
         ).raise_for_status()
@@ -474,7 +478,7 @@ async def test_connected_outline(
             sent = await user.post(path + "/runs", headers={"Idempotency-Key": uuid4().hex}, json=body)
             rid = sent.raise_for_status().json()["data"]["runId"]
             async with build_worker(services.temporal, host, transport):
-                run = await wait_run(user, rid)
+                run = await wait_run(user, rid, timeout=75 if fake else 330)
             async with services.records(workspace, "", False) as db:
                 calls = await db.values("llm_calls")
                 if scenario.endswith("lost"):
@@ -519,7 +523,7 @@ async def test_connected_outline(
                     ]
                     assert {c["callId"] for c in calls} == {c["callId"] for c in bundle["calls"]}
                 else:
-                    assert json.loads(plan) == json.loads(fake.content)
+                    assert json.loads(plan) == json.loads((fixture / "outline.json").read_text())
             child, parents = await download_artifact(user, blobs, rid, cid)
             assert parents == [sid, oid]
             assert json.loads(child) == {**base, "parentSnapshotId": sid, "outline": oid}

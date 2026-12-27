@@ -1,8 +1,8 @@
 # Paper Orchestra outline worker
 
 `sci.paper-orchestra.outline@v2` generates an editable outline from a manuscript
-snapshot. The worker shares the [prompt and figure checks](../../methods/outline.py)
-with the CLI. It sends one structured request through `ctx.llm.generate`. Only
+snapshot. The worker shares [source preparation and figure checks](../../methods/outline.py)
+with the CLI and uses instructions for structured responses. It sends one structured request through `ctx.llm.generate`. Only
 the host selects the provider and handles its credentials. A successful run
 leaves the project’s approved revision unchanged.
 
@@ -174,6 +174,20 @@ Only after explicit consent include the selected provider ID in
 `policy.llm.externalProvider`. Use the same run and call ID for recovery.
 If the gateway reports an unknown outcome, reconcile it before submitting
 a new run to avoid duplicate charges.
+
+### Updating a v2 worker
+
+Drain in-flight v2 runs before switching revisions. The request still uses
+`outline-1`, but the new prompt and response schema change the request fingerprint.
+Keep the old worker available for recovery of runs started with its revision.
+
+The model returns each bullet as an object containing text, claim kind, a primary
+evidence ID and any additional IDs. A question without a source uses `none` and
+an empty list. The worker limits the IDs in the response schema to those in the
+current index when that schema fits the gateway’s 16 KiB limit. For larger indexes
+it uses string fields. In both cases it checks the links against the complete
+index before writing any artifact. The published outline retains the original
+`content_bullets` and `claim_links` arrays in matching order.
 
 ## Review the result
 
