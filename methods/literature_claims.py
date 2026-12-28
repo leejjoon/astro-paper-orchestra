@@ -13,10 +13,31 @@ NEGATIVE = re.compile(
     r"\b(cannot|can't|not|never|no|without|unable|insufficient|lack\w*)\b", re.IGNORECASE
 )
 UNCERTAIN = re.compile(r"\b(can|may|might|could|possible|potential\w*|suggest\w*)\b", re.IGNORECASE)
-# Keep signs, written precision, dotted software versions and velocity units together.
+COMMON_WORDS = {
+    "this",
+    "that",
+    "these",
+    "with",
+    "from",
+    "have",
+    "were",
+    "their",
+    "using",
+    "paper",
+    "study",
+    "cannot",
+    "both",
+    "same",
+}
+# Match only a reciprocal second. In particular, ms⁻¹ is not m s⁻¹.
+VELOCITY = re.compile(
+    r"(?<=\d)\s*(?P<length>[ck]?m)"
+    r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
+)
+# Keep signs, written precision, dotted software versions and units together.
 LITERAL = re.compile(
     r"(?<![\w.])(?:v(?=\d))?[+-]?(?:\d+(?:\.\d+)*|\.\d+)(?:e[+-]?\d+)?"
-    r"(?:\s*(?:km/s|m/s|cm/s|%))?(?!\d)",
+    r"(?:\s*(?:[ck]?m/s(?![\w^⁻])|ppm\b|percent\b|%))?(?!\d)",
     re.IGNORECASE,
 )
 ESCAPE = {ord(c): "\\" + c for c in "%&#_{}$"}
@@ -73,8 +94,43 @@ def evidence(packet, papers, idea, log, idea_name, log_name):
     return sources
 
 
+def velocity_notation(text):
+    """Use the same spelling for comparison and for pdfLaTeX output."""
+    return VELOCITY.sub(r" \g<length>/s", text)
+
+
 def literals(text):
-    return {re.sub(r"\s+", "", m.group()).lower() for m in LITERAL.finditer(text.replace("−", "-"))}
+    normalized = velocity_notation(text).replace("−", "-")
+    return {
+        re.sub(r"\s+", "", m.group()).lower().replace("percent", "%")
+        for m in LITERAL.finditer(normalized)
+    }
+
+
+def content_words(text):
+    return set(re.findall(r"\w{4,}", text.casefold())) - COMMON_WORDS
+
+
+def negative_evidence(text, excerpt):
+    """Keep a warning if the claim draws on a negated part of a longer passage."""
+    if not NEGATIVE.search(excerpt):
+        return False
+    if NEGATIVE.search(text):
+        # "Can locate ... without ..." still reverses "cannot locate ...".
+        denied = re.findall(r"\b(?:cannot|can't|can not)\s+(\w+)", excerpt.casefold())
+        asserted = re.findall(r"\bcan\s+(\w+)", text.casefold())
+        return bool(set(denied).intersection(asserted) - {"be", "have"})
+
+    def terms(statement):
+        return content_words(statement) | literals(statement)
+
+    positive, negative = set(), set()
+    for statement in re.split(r"(?<=[.!?;])\s+", excerpt):
+        target = negative if NEGATIVE.search(statement) else positive
+        target.update(terms(statement))
+    claim = terms(text)
+    # Do not silently choose the positive reading when evidence is ambiguous.
+    return not (claim & (positive - negative)) or bool(claim & (negative - positive))
 
 
 def evaluate(sentence, sources):
@@ -94,20 +150,7 @@ def evaluate(sentence, sources):
     ):
         issues.append("Separate the author's work from the cited paper.")
     grouped = {}
-    words = set(re.findall(r"\w{4,}", text.casefold())) - {
-        "this",
-        "that",
-        "these",
-        "with",
-        "from",
-        "have",
-        "were",
-        "their",
-        "using",
-        "paper",
-        "study",
-        "cannot",
-    }
+    words = content_words(text)
     for ref in ids:
         if ref not in sources:
             issues.append(f"Unknown or ineligible passage {ref}.")
@@ -117,9 +160,9 @@ def evaluate(sentence, sources):
         if (key is None) != (sentence.kind == "author"):
             issues.append(f"Wrong source type for {ref}. Separate author and literature claims.")
         excerpt = source["text"]
-        if not words.intersection(re.findall(r"\w{4,}", excerpt.casefold())):
+        if not words.intersection(content_words(excerpt)):
             issues.append(f"Check relevance. No shared content term with {ref}.")
-        if key and NEGATIVE.search(excerpt) and not NEGATIVE.search(text):
+        if key and negative_evidence(text, excerpt):
             issues.append(f"Check the negative statement in {ref}.")
         if (
             source["role"] == "alternative"
@@ -176,7 +219,8 @@ def render(template, draft, sources, papers):
             used.update(sentence.evidence_ids)
             cite = r" \citep{" + ",".join(keys) + "}" if keys else ""
             row["line"] = output.count("\n") + 1
-            output += sentence.text[:-1].translate(ESCAPE) + cite + sentence.text[-1] + "\n"
+            body = velocity_notation(sentence.text[:-1]).translate(ESCAPE)
+            output += body + cite + sentence.text[-1] + "\n"
     output += template[offset:]
     if not any(
         row["section"] == "Related Work" and row["keys"] and not row["issues"] for row in rows

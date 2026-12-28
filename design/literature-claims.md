@@ -82,11 +82,20 @@ The command exits with code 3 and records both missing literals. The prior
 template and bibliography stay intact. Restore the method sentence and
 rerun before `write`.
 
-Checks cover source type, eligibility, shared words, literal numbers, common
-velocity units, dotted versions and some wording that indicates negation or
-uncertainty. Every cited paper must contain the claimed literals in its own
-linked passages. The checks can flag sound paraphrases or miss overclaims.
-They cannot prove scientific support or detect every possible unit or version.
+Checks cover source type, eligibility, shared words, literal numbers, units,
+dotted versions and some wording that indicates negation or uncertainty.
+Every cited paper must contain the claimed literals in its own linked passages.
+The review preserves the proposed wording. Comparison and TeX output use
+slash notation for velocities such as `6.2 m s⁻¹` and `6.2 m/s`. Signs,
+written precision and scale still matter. Percent and ppm are distinct.
+
+For longer excerpts the validator compares the claim's words and values
+with the affirmative and negative statements separately. For example,
+“No outlying epochs were removed” need not qualify a separate measurement.
+Ambiguous matches still need review. A claim that a method can locate a
+source may reverse “cannot locate” even if it also says “without extra data”.
+These checks can flag sound paraphrases or miss overclaims. They cannot
+prove scientific support or detect every possible unit or version.
 Use `citecheck` for a separate full-text review of the later manuscript.
 
 The unfilled template remains in `latex_writeup/template_skeleton.tex`.

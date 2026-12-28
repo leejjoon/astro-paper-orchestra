@@ -10,7 +10,7 @@ from unittest.mock import patch
 import bibtexparser
 
 from citations.manuscript import cite_occurrences
-from methods.literature_claims import section_spans
+from methods.literature_claims import Sentence, evaluate, literals, section_spans
 from pipeline import Workspace, WorkspaceError, drafting
 from pipeline.cli import main
 from pipeline.research import read_json, research
@@ -19,6 +19,73 @@ from utils import step_problems
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "design/examples/grounded-literature"
 PROPOSE = "methods.agents.literature_review_agent.call_gemini_with_contents"
+
+
+class EvidenceChecks(unittest.TestCase):
+    def review(self, text, source):
+        sentence = Sentence(text=text, kind="literature", evidence_ids=["ref-result"])
+        sources = {"ref-result": {"key": "Result", "role": "result", "text": source}}
+        return evaluate(sentence, sources)[1]
+
+    def test_velocity_spellings_preserve_scale_sign_and_precision(self):
+        for unit in ("m", "cm", "km"):
+            for suffix in ("/s", " / s", " s⁻¹", "·s⁻¹", " s−1", " s^-1"):
+                with self.subTest(unit=unit, suffix=suffix):
+                    self.assertEqual(
+                        literals(f"Velocity −6.20 {unit}{suffix} with Tool v2.1.0."),
+                        {f"-6.20{unit}/s", "v2.1.0"},
+                    )
+        for wrong in (
+            "+6.2 m/s",
+            "-6.20 m/s",
+            "-6.2 km s⁻¹",
+            "-6.2 cm/s",
+            "-6.2 ms⁻¹",
+            "-6.2 m/s²",
+            "-6.2 m s⁻²",
+            "-6.2",
+        ):
+            with self.subTest(wrong=wrong):
+                self.assertTrue(self.review(f"Velocity {wrong}.", "Velocity −6.2 m s⁻¹."))
+
+    def test_percent_is_distinct_from_parts_per_million(self):
+        self.assertEqual(literals("Depth 820 percent."), literals("Depth 820%."))
+        self.assertTrue(self.review("Depth 820 percent.", "Depth 820 ppm."))
+        self.assertTrue(self.review("Depth 820 ppm.", "Depth 820%."))
+
+    def test_long_abstract_retains_negative_evidence(self):
+        source = (
+            "The velocity scatter was 6.2 m/s before correction. "
+            "After correction it fell to 3.8 m/s. No outlying epochs were removed."
+        )
+        self.assertEqual(
+            self.review("Correction reduced velocity scatter from 6.2 m s⁻¹ to 3.8 m s⁻¹.", source),
+            [],
+        )
+        for statement in (
+            "Outlying epochs were removed.",
+            "Outlying epochs were removed before measuring velocity scatter of 6.2 m/s.",
+        ):
+            self.assertIn("negative statement", " ".join(self.review(statement, source)))
+
+    def test_negation_in_a_different_sentence_or_clause(self):
+        source = "A single aperture cannot locate the dimming star. The measured depth was 820 ppm."
+        self.assertEqual(self.review("The measured depth was 820 ppm.", source), [])
+        for text in (
+            "A single aperture can locate the dimming star.",
+            "A single aperture can locate the dimming star without extra images.",
+        ):
+            self.assertIn("negative statement", " ".join(self.review(text, source)))
+        self.assertEqual(
+            self.review("A single aperture cannot locate the dimming star.", source), []
+        )
+
+    def test_repeated_measurement_under_different_conditions(self):
+        source = "The wide aperture gave 820 ppm. The narrow aperture did not give 820 ppm."
+        self.assertIn(
+            "negative statement", " ".join(self.review("The narrow aperture gave 820 ppm.", source))
+        )
+        self.assertEqual(self.review("The wide aperture gave 820 ppm.", source), [])
 
 
 class LiteratureClaimTests(unittest.TestCase):
@@ -103,6 +170,15 @@ class LiteratureClaimTests(unittest.TestCase):
             self.assertIn(term, issues)
         with self.assertRaisesRegex(WorkspaceError, "current selection"):
             drafting.write(self.work)
+
+    def test_velocity_notation_in_review_and_tex(self):
+        draft = read_json(EXAMPLE / "claims.json")
+        row = draft["introduction"][3]
+        row["text"] = row["text"].replace("6.2 m/s", "6.2 m s⁻¹")
+        self.assertEqual(self.replay(draft), 0)
+        self.assertEqual(read_json(self.report)["claims"][3]["text"], row["text"])
+        self.assertIn("+6.2 m/s", self.template.read_text())
+        self.assertNotIn("⁻¹", self.template.read_text())
 
     def test_reject_untraceable_claims(self):
         for change, reason in [
