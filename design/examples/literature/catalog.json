@@ -16,6 +16,15 @@
       {"title":"Stellar oscillations", "year":2023, "doi":"10.0000/stars", "abstract":"We test stellar variability."}
     ]
   },
+  "enrichment": {
+    "ads": {
+      "doi:10.0000/control": [{"doi":"10.0000/control","abstract":"A comparison star measures the instrumental offset."}],
+      "doi:10.0000/unavailable": []
+    },
+    "s2": {
+      "doi:10.0000/unavailable": [{"externalIds":{"DOI":"10.0000/Unavailable"},"abstract":"We quantify instrumental drift in comparison spectra."}]
+    }
+  },
   "identifier": {
     "doi:10.0000/missing": [],
     "doi:10.0000/ambiguous": [

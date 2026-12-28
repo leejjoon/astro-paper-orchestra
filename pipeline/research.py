@@ -10,7 +10,12 @@ import requests
 import yaml
 
 from methods.literature_inputs import author_records, input_files, load_policy
-from methods.literature_library import Library, catalog_paper, writer_files
+from methods.literature_library import (
+    Library,
+    catalog_paper,
+    compatible_ids,
+    writer_files,
+)
 from utils import step_problems
 
 from .workspace import WorkspaceError, require
@@ -40,35 +45,75 @@ def reading_list(work):
 class Catalog:
     """Record each request, including empty, truncated and failed searches."""
 
-    def __init__(self, library, frozen=None):
+    def __init__(self, library, frozen=None, enrich_abstracts=None):
         self.library = library
         self.requests = []
-        self.frozen = read_json(frozen) if frozen else None
+        self.frozen = read_json(frozen) if frozen is not None else None
+        if frozen is not None and not isinstance(self.frozen, dict):
+            raise WorkspaceError("Expected a frozen catalog object.")
         self.backend = "fixture"
+        self.last_request = {}
+        self.unavailable = set()
+        self.resolved = set()
+        self.enrichment_problems = []
+        self.providers = []
         if self.frozen is None:
-            from utils.scholar_utils import LIT_SEARCH_BACKEND
+            from utils.scholar_utils import (
+                ADS_API_TOKEN,
+                LIT_SEARCH_BACKEND,
+                S2_API_KEY,
+            )
 
             self.backend = LIT_SEARCH_BACKEND
+            available = {"ads": ADS_API_TOKEN, "s2": S2_API_KEY}
+        else:
+            available = self.frozen.get("enrichment", {})
+            if not isinstance(available, dict):
+                raise WorkspaceError("Expected frozen enrichment pages by provider.")
+            available = {name: True for name in available}
+        if enrich_abstracts:
+            self.providers = [
+                name
+                for name in ("ads", "s2")
+                if enrich_abstracts in ("ads-first", name) and available.get(name)
+            ]
+            if not self.providers:
+                raise WorkspaceError(
+                    "No enrichment provider available. Check the selected credentials or frozen enrichment pages."
+                )
 
-    def fetch(self, kind, query, **context):
+    def page(self, backend, kind, query):
+        if self.frozen is not None:
+            pages = (
+                self.frozen["enrichment"][backend] if kind == "enrichment" else self.frozen[kind]
+            )
+            page = pages[query]
+            if not isinstance(page, list):
+                raise ValueError("No result page")
+            return page, False
+
+        from utils.scholar_utils import CATALOG_DELAYS, catalog_records
+
+        if backend in self.last_request:
+            elapsed = time.monotonic() - self.last_request[backend]
+            time.sleep(max(0, CATALOG_DELAYS[backend] - elapsed))
+        self.last_request[backend] = time.monotonic()
+        operation = "identifier" if kind == "enrichment" else kind
+        return catalog_records(operation, query, backend=backend)
+
+    def fetch(self, kind, query, *, backend=None, **context):
+        backend = backend or self.backend
+        problems = self.enrichment_problems if kind == "enrichment" else self.library.problems
         request = dict(
-            origin=kind, query=query, backend=self.backend, cutoff=self.library.cutoff, **context
+            origin=kind, query=query, backend=backend, cutoff=self.library.cutoff, **context
         )
         log = dict(request, keys=[])
         self.requests.append(log)
         try:
-            if self.frozen is not None:
-                page = self.frozen[kind][query]
-                if not isinstance(page, list):
-                    raise ValueError("No result page")
-                truncated = False
-            else:
-                from utils.scholar_utils import SEARCH_DELAY_SEC, catalog_records
-
-                if len(self.requests) > 1:
-                    time.sleep(SEARCH_DELAY_SEC)
-                page, truncated = catalog_records(kind, query)
+            page, truncated = self.page(backend, kind, query)
             records = [catalog_paper(item) for item in page if item]
+            if any(not isinstance(p["abstract"], str) for p in records):
+                raise ValueError("Invalid catalog abstract")
         except (
             requests.RequestException,
             LookupError,
@@ -77,26 +122,90 @@ class Catalog:
             ValueError,
         ) as exc:
             log["status"] = "failed"
-            problem = f"{kind} failed for {query} ({type(exc).__name__})"
-            self.library.problems.append(problem)
-            step_problems.error("research", problem)
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            if code in (401, 403, 429):
+                self.unavailable.add(backend)
+            detail = f"HTTP {code}" if code else type(exc).__name__
+            log["error"] = detail
+            problem = f"{backend} {kind} failed for {query} ({detail})"
+            problems.append(problem)
+            if kind != "enrichment":
+                step_problems.error("research", problem)
             return []
         log["status"] = "ok" if records else "no_matches"
         if truncated or len(records) != len(page):
             log["status"] = "incomplete"
-            self.library.problems.append(f"Incomplete results for {query}")
+            problems.append(f"Incomplete results for {query}")
         result = []
         for rank, paper in enumerate(records, 1):
-            if not paper["title"] or not paper["ids"]:
+            if (not paper["title"] and kind != "enrichment") or not paper["ids"]:
                 log["status"] = "incomplete"
-                self.library.problems.append(f"Unresolved candidate {rank} for {query}")
+                problems.append(f"Unresolved candidate {rank} for {query}")
                 continue
-            reason = f"{self.backend} result {rank} for {query}"
+            reason = f"{backend} result {rank} for {query}"
             if kind == "citation":
                 reason = f"Reference {rank} of {context['referrer']}"
             source = dict(request, rank=rank, identifiers=paper["ids"], reason=reason)
             result.append((paper, source))
         return result
+
+    def enrich(self, paper):
+        """Only copy the abstract. Never promote a lookup to a discovery or update identity."""
+        refs = [ref for ref in paper["ids"] if ref.startswith("doi:")]
+        if len(refs) != 1:
+            return
+        ref = refs[0]
+        failed = []
+        for provider in self.providers:
+            if provider == self.backend and ref in self.resolved:
+                # The author identifier lookup already returned this record without an abstract.
+                continue
+            if provider in self.unavailable:
+                self.requests.append(
+                    {
+                        "origin": "enrichment",
+                        "backend": provider,
+                        "query": ref,
+                        "keys": [paper["key"]],
+                        "cutoff": self.library.cutoff,
+                        "status": "skipped_unavailable",
+                    }
+                )
+                failed.append(provider)
+                continue
+            results = self.fetch("enrichment", ref, backend=provider)
+            log = self.requests[-1]
+            log["keys"].append(paper["key"])
+            if log["status"] == "failed":
+                failed.append(provider)
+                continue
+            if log["status"] == "no_matches":
+                continue
+            if len(results) != 1 or log["status"] != "ok":
+                log["status"] = "ambiguous"
+                self.enrichment_problems.append(f"{provider} ambiguous abstract lookup for {ref}")
+                break
+            match, _ = results[0]
+            dois = [i for i in match["ids"] if i.startswith("doi:")]
+            if dois != [ref] or not compatible_ids(paper["ids"], match["ids"]):
+                log["status"] = "conflict"
+                self.enrichment_problems.append(f"{provider} conflicting identifiers for {ref}")
+                break
+            abstract = match["abstract"].strip()
+            if not abstract:
+                log["status"] = "no_abstract"
+                continue
+            paper["abstract"] = abstract
+            paper["abstract_source"] = {
+                "backend": provider,
+                "query": ref,
+                "identifiers": match["ids"],
+                "frozen": self.frozen is not None,
+            }
+            break
+        if failed:
+            report = step_problems.warning if paper["abstract"].strip() else step_problems.error
+            report("research", f"Abstract lookup unavailable for {ref} via {', '.join(failed)}")
 
     def lookup(self, ref):
         found = self.fetch("identifier", ref)
@@ -108,6 +217,7 @@ class Catalog:
                 log["candidates"] = [paper for paper, _ in found]
             self.library.problems.append(f"{status} identifier {ref}")
             return None
+        self.resolved.add(ref)
         return found[0][0]
 
     def discover(self, kind, query, **context):
@@ -134,10 +244,8 @@ def markdown(data):
             lines.extend(["", "## " + label.title(), *["- " + item for item in data[label]]])
     lines.extend(["", "## Searches and lookups"])
     for lookup in data["requests"]:
-        lines.append(
-            f"- {lookup['status']} · {lookup['query']} · {lookup['backend']} "
-            f"· {lookup.get('section', lookup.get('referrer', 'author identifier'))}"
-        )
+        purpose = lookup.get("section") or lookup.get("referrer") or lookup["origin"]
+        lines.append(f"- {lookup['status']} · {lookup['query']} · {lookup['backend']} · {purpose}")
     for key, p in sorted(data["papers"].items()):
         state = "eligible" if p["eligible"] else "withheld"
         lines.extend(
@@ -155,6 +263,9 @@ def markdown(data):
         )
         lines.extend("- Review · " + issue for issue in p["issues"])
         lines.extend("- Author note · " + note for note in p["notes"])
+        if source := p.get("abstract_source"):
+            label = "frozen" if source["frozen"] else "live"
+            lines.append(f"- Abstract · {source['backend']} ({label}) · {source['query']}")
         for s in p["sources"]:
             lines.append(
                 " · ".join(filter(None, ["- " + s["origin"], s["reason"], s.get("section")]))
@@ -185,7 +296,9 @@ def discover(catalog, outline, query, follow):
         catalog.discover("citation", ref, referrer=key)
 
 
-def research(work, *, mode=None, follow=(), query=(), frozen=None, review=False):
+def research(
+    work, *, mode=None, follow=(), query=(), frozen=None, review=False, enrich_abstracts=None
+):
     require(work.outline, "Run outline first.")
     path = reading_list(work)
     if review:
@@ -205,7 +318,7 @@ def research(work, *, mode=None, follow=(), query=(), frozen=None, review=False)
     try:
         policy = load_policy(folder)
         library = Library(previous.get("papers", {}), policy, mode, cutoff, review=review)
-        catalog = None if review else Catalog(library, frozen)
+        catalog = None if review else Catalog(library, frozen, enrich_abstracts)
 
         def lookup(ref):
             if review:
@@ -249,11 +362,15 @@ def research(work, *, mode=None, follow=(), query=(), frozen=None, review=False)
         before_search = len(library.problems)
         if not review and mode != "library-only":
             discover(catalog, outline, query, follow)
-        if review:
-            library.problems.extend(previous["search_problems"])
-        search_problems = library.problems[before_search:]
+        search_problems = (
+            previous["search_problems"] if review else library.problems[before_search:]
+        )
+        before_selection = len(library.problems)
+        library.select(enrich=catalog.enrich if catalog and catalog.providers else None)
+        if catalog:
+            search_problems.extend(catalog.enrichment_problems)
+        library.problems[before_search:before_selection] = search_problems
         library.problems = list(dict.fromkeys(library.problems))
-        library.select()
         citation_map, bib = writer_files(library.papers)
     except (ValueError, yaml.YAMLError) as exc:
         raise WorkspaceError(f"Check the library inputs. {exc}") from exc

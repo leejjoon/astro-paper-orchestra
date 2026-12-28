@@ -113,6 +113,46 @@ after discovery. An empty result array means zero matches. A missing query in
 a frozen catalog or failed request records a failure and exits with code 3
 after saving the partial report. Truncated pages are marked incomplete.
 
+## Fill missing abstracts
+
+Add `--enrich-abstracts` on the research runs where you want extra DOI lookups.
+For example, to enrich your own bibliography without a topic search, run
+
+```bash
+python run_steps.py research --workdir work/paper1 --mode library-only --enrich-abstracts
+```
+
+The flag sends DOIs for current papers with blank abstracts to configured
+catalogs, including papers from your own library. It sends no notes, manuscript
+text or PDFs. The default order is ADS (`ADS_API_TOKEN`) then Semantic Scholar
+(`SEMANTIC_SCHOLAR_API_KEY`). Only configured providers participate. Supply
+`--enrich-abstracts ads` or `--enrich-abstracts s2` to use just one provider for
+this step. `LIT_SEARCH_BACKEND` still controls discovery and author ID resolution.
+
+Enrichment skips exclusions, papers blocked by date or identity checks, and
+papers without a unique DOI. An empty result, missing abstract or request
+failure allows another provider to try. A conflicting identifier or ambiguous
+result stops the lookup for that paper. Only the abstract is copied. The
+reading list records the provider and DOI, and the JSON includes identifiers
+and whether the result came from a frozen catalog. Later runs reuse that
+abstract in the workspace. An abstract you add to BibTeX takes precedence.
+
+Rate limits and authentication failures stop further enrichment requests to
+that provider for the run. A successful fallback records a warning. An
+unrecovered request failure saves partial results and exits with code 3.
+Assisted discoveries still require approval. Automatic selection sees the
+new abstract before deciding. `review-literature` stays offline.
+
+To try this locally on the example above, run
+
+```bash
+python run_steps.py research --workdir "$work" --frozen "$example/catalog.json" --enrich-abstracts
+```
+
+Frozen catalogs use `enrichment` → `ads` or `s2` → lowercase `doi:…` → list of
+records. Use an empty list for a known miss. A missing page records a failed
+request. The example's identifiers are invented. Always use `--frozen` with them.
+
 ## Hand off to writing
 
 Inspect `literature_agent_output/reading_list.md`. The JSON version retains

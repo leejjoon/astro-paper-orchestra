@@ -149,6 +149,10 @@ def parser():
     sp.add_argument("--follow", action="append", default=[], metavar="KEY",
                     help="Discover references of a library paper (repeatable).")
     sp.add_argument("--frozen", help="Read a local JSON catalog instead of sending queries.")
+    sp.add_argument("--enrich-abstracts", nargs="?", const="ads-first",
+                    choices=("ads-first", "ads", "s2"),
+                    help="Look up missing abstracts by DOI, including author papers. "
+                         "Use configured ADS then Semantic Scholar, or limit to one catalog.")
     sp = add("review-literature", research, "Apply citation_policy.yaml offline.", model=False)
     sp.set_defaults(review=True, log_status=True)
     add("literature", drafting.literature, "Write Introduction and Related Work from the selection.")

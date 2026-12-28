@@ -116,6 +116,7 @@ class Library:
         self.problems = []
         self.papers = {}
         self.changes = []
+        self.active = set()
         # Preserve identities and past discoveries, but recompute author membership and
         # current decisions from the input files. Previously excluded identities stay known.
         for key, old in previous.items():
@@ -170,6 +171,7 @@ class Library:
                 "pdf": "",
                 "current_search": [],
             }
+        self.active.add(key)
         current = self.papers[key]
         if requested:
             if any(requested in p["aliases"] and k != key for k, p in self.papers.items()):
@@ -181,7 +183,10 @@ class Library:
             unique_add(current["current_search"], source["query"])
         if source["origin"] == "author":
             if not current["author"]:
-                for field in ("title", "year", "entry", "authors", "abstract", "venue", "date"):
+                if paper.get("abstract", "").strip() and paper["abstract"] != current["abstract"]:
+                    current.pop("abstract_source", None)
+                    current["abstract"] = paper["abstract"]
+                for field in ("title", "year", "entry", "authors", "venue", "date"):
                     if paper.get(field):
                         current[field] = paper[field]
             current["author"] = True
@@ -190,12 +195,14 @@ class Library:
                 current["placement"] = paper["placement"]
             if paper.get("pdf"):
                 current["pdf"] = paper["pdf"]
-        for name in ("abstract", "date", "venue", "authors", "year"):
+        if not current["abstract"].strip() and paper.get("abstract", "").strip():
+            current["abstract"] = paper["abstract"]
+        for name in ("date", "venue", "authors", "year"):
             if not current.get(name) and paper.get(name):
                 current[name] = paper[name]
         return key
 
-    def select(self):
+    def select(self, enrich=None):
         unused = set(self.policy.papers)
         for key, p in self.papers.items():
             old = self.previous.get(key, {})
@@ -210,21 +217,6 @@ class Library:
             p["explicit"] = explicit
             if p["required"] and explicit and explicit != "must_cite":
                 p["issues"].append("conflicting mandatory reference and policy")
-            if p["required"]:
-                default = "must_cite"
-                reason = "Required by the author library"
-            elif p["author"]:
-                default = self.policy.default
-                reason = "Author library default"
-            elif self.mode == "automatic":
-                default, reason = automatic_selection(
-                    p["current_search"], p["title"], p["abstract"]
-                )
-            else:
-                default = "pending_review"
-                reason = "Awaiting author review"
-            p["policy"] = explicit or default
-            p["decision_reason"] = "Explicit author decision" if explicit else reason
             p["sections"] = list(
                 dict.fromkeys(
                     [sec for rule in rules for sec in rule.sections]
@@ -247,6 +239,35 @@ class Library:
                     p["issues"].append("cutoff conflict")
             elif p["year"] >= self.cutoff[:4]:
                 p["issues"].append("cutoff conflict or unknown publication month")
+            excluded = explicit == "excluded" or (
+                not explicit
+                and p["author"]
+                and not p["required"]
+                and self.policy.default == "excluded"
+            )
+            if (
+                enrich
+                and key in self.active
+                and not p["issues"]
+                and not p["abstract"].strip()
+                and not excluded
+            ):
+                enrich(p)
+            if p["required"]:
+                default = "must_cite"
+                reason = "Required by the author library"
+            elif p["author"]:
+                default = self.policy.default
+                reason = "Author library default"
+            elif self.mode == "automatic":
+                default, reason = automatic_selection(
+                    p["current_search"], p["title"], p["abstract"]
+                )
+            else:
+                default = "pending_review"
+                reason = "Awaiting author review"
+            p["policy"] = explicit or default
+            p["decision_reason"] = "Explicit author decision" if explicit else reason
             p["eligible"] = p["policy"] in ("must_cite", "may_cite") and not p["issues"]
             if p["required"] or p["policy"] == "must_cite":
                 if not p["eligible"]:
@@ -254,9 +275,17 @@ class Library:
                 elif not p["abstract"] and not p["pdf"]:
                     self.problems.append(f"{key}: mandatory citation needs supporting evidence")
             if old:
-                for field in ("policy", "eligible", "issues", "aliases", "sections", "notes"):
-                    if old.get(field) != p[field]:
-                        self.changes.append(f"{key} {field}: {old.get(field)} → {p[field]}")
+                for field in (
+                    "policy",
+                    "eligible",
+                    "issues",
+                    "aliases",
+                    "sections",
+                    "notes",
+                    "abstract_source",
+                ):
+                    if old.get(field) != p.get(field):
+                        self.changes.append(f"{key} {field}: {old.get(field)} → {p.get(field)}")
             else:
                 self.changes.append(f"{key} added ({p['policy']})")
         for name in sorted(unused):
@@ -298,4 +327,6 @@ def writer_files(papers):
             "placement": p["placement"],
             "authors_note": "\n".join(p["notes"]),
         }
+        if "abstract_source" in p:
+            citation_map[key]["abstract_source"] = p["abstract_source"]
     return citation_map, bibtexparser.dumps(database)

@@ -44,7 +44,8 @@ if LIT_SEARCH_BACKEND == "ads" and not ADS_API_TOKEN:
 
 # Seconds to wait between lookups. Unauthenticated S2 needs ~1 req/s;
 # ADS allows 5000 queries/day with no tight per-second limit.
-SEARCH_DELAY_SEC = 0.2 if LIT_SEARCH_BACKEND == "ads" else 1.0
+CATALOG_DELAYS = {"ads": 0.2, "s2": 1.0}
+SEARCH_DELAY_SEC = CATALOG_DELAYS[LIT_SEARCH_BACKEND]
 
 print(
     f"Literature lookup backend: {LIT_SEARCH_BACKEND} "
@@ -287,11 +288,16 @@ def paper_title_search(
     return s2_title_search(title_query, year_hint, cutoff_date)
 
 
-def catalog_records(kind: str, query: str, limit: int = 10) -> tuple[list[dict], bool]:
+def catalog_records(
+    kind: str, query: str, limit: int = 10, *, backend: str | None = None
+) -> tuple[list[dict], bool]:
     """Fetch one bounded page. Preserve errors and dates for the research review."""
     from urllib.parse import quote
 
-    if LIT_SEARCH_BACKEND == "ads":
+    backend = backend or LIT_SEARCH_BACKEND
+    if backend not in CATALOG_DELAYS:
+        raise ValueError("Unknown literature catalog")
+    if backend == "ads":
         clean = re.sub(r'["\\]', " ", query.removeprefix("ads:").removeprefix("doi:"))
         if kind == "citation":
             q = f'references(identifier:"{clean}")'
@@ -305,6 +311,7 @@ def catalog_records(kind: str, query: str, limit: int = 10) -> tuple[list[dict],
         response = requests.get(
             f"{ADS_API_URL}/search/query", headers=_ads_headers(),
             params={"q": q, "fl": _ADS_FIELDS + ",identifier", "rows": limit}, timeout=15,
+            allow_redirects=False,
         )
         response.raise_for_status()
         page = response.json()["response"]
@@ -331,7 +338,7 @@ def catalog_records(kind: str, query: str, limit: int = 10) -> tuple[list[dict],
             params["limit"] = limit
     response = requests.get(
         root + path, params=params, headers={"X-API-KEY": S2_API_KEY} if S2_API_KEY else {},
-        timeout=15,
+        timeout=15, allow_redirects=False,
     )
     if kind == "identifier" and response.status_code == 404:
         return [], False

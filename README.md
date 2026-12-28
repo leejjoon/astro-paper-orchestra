@@ -166,6 +166,9 @@ See the [materials worker](integrations/scicollab/materials.md) and
 
 Bring your own BibTeX library and use `research --mode library-only` to skip discovery.
 The default assisted mode keeps discovered papers pending until you approve them.
+Add `--enrich-abstracts` to look up missing abstracts by DOI in ADS and then
+Semantic Scholar. This includes author papers. Use `--enrich-abstracts ads`
+to restrict these extra lookups to ADS.
 The [reading list guide](design/literature-research.md) includes a synthetic astronomy
 example that runs without API keys or model calls. It explains the selection modes,
 how to follow references and how to change your decisions between searches.

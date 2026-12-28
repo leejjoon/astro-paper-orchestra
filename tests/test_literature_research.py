@@ -138,6 +138,155 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(policy, "may_cite")
         self.assertIn("3/4", reason)
 
+    def test_enrich_before_selection_and_offline_review(self):
+        self.assertEqual(self.run_cli("research", "--frozen", CATALOG, "--enrich-abstracts"), 0)
+        data = read_json(self.path)
+        logs = [r for r in data["requests"] if r["origin"] == "enrichment"]
+        self.assertEqual(
+            [(r["backend"], r["status"]) for r in logs],
+            [("ads", "ok"), ("ads", "no_matches"), ("s2", "ok")],
+        )
+        key = logs[-1]["keys"][0]
+        p = data["papers"][key]
+        self.assertEqual(p["title"], "Unavailable record")
+        self.assertEqual(p["policy"], "pending_review")
+        self.assertEqual(p["abstract_source"]["backend"], "s2")
+        self.assertEqual(p["abstract_source"]["query"], "doi:10.0000/unavailable")
+        self.assertEqual([s["origin"] for s in p["sources"]], ["search"])
+        self.assertIn("s2 (frozen)", self.path.with_suffix(".md").read_text())
+        self.assertNotIn(key, selection(self.work))
+        author = selection(self.work)["Control"]
+        self.assertEqual(author["abstract_source"]["backend"], "ads")
+        self.assertEqual(author["title"], "A stable {RV} control")
+        # A repeat search reuses saved abstracts without issuing another lookup.
+        again = self.discover(mode="automatic", enrich_abstracts="ads-first")
+        self.assertFalse(any(r["origin"] == "enrichment" for r in again["requests"]))
+        self.assertEqual(selection(self.work)[key]["abstract"], p["abstract"])
+        self.policy.write_text(self.policy.read_text() + f"  {key}: {{policy: excluded}}\n")
+        self.assertEqual(self.run_cli("review-literature"), 0)
+        self.assertNotIn(key, selection(self.work))
+        self.assertEqual(
+            read_json(self.path)["papers"][key]["abstract_source"], p["abstract_source"]
+        )
+
+    def test_enrich_preserves_author_abstract_and_does_not_revive_exclusions(self):
+        self.discover(mode="library-only", enrich_abstracts="ads")
+        bib = self.raw / "references.bib"
+        bib.write_text(bib.read_text().replace("year =", "abstract = {Author text}, year ="))
+        self.policy.write_text(
+            self.policy.read_text() + "  doi:10.0000/unavailable: {policy: excluded}\n"
+        )
+        data = self.discover(mode="automatic", enrich_abstracts="ads-first")
+        self.assertEqual(selection(self.work)["Control"]["abstract"], "Author text")
+        self.assertNotIn("abstract_source", data["papers"]["Control"])
+        self.assertFalse(any(r["origin"] == "enrichment" for r in data["requests"]))
+
+    def test_enrich_exact_identifier_only(self):
+        fixture = read_json(CATALOG)
+        path = self.raw / "identities.json"
+        ref = "doi:10.0000/control"
+        hit = {"doi": "10.0000/control", "abstract": "No match."}
+        for rows, status in [
+            ([hit, hit], "ambiguous"),
+            ([dict(hit, doi="10.0000/wrong")], "conflict"),
+            ([dict(hit, externalIds={"DOI": "10.0000/wrong"})], "conflict"),
+            ([dict(hit, abstract="   ")], "no_abstract"),
+            ([], "no_matches"),
+        ]:
+            with self.subTest(rows=rows):
+                fixture["enrichment"]["ads"][ref] = rows
+                path.write_text(json.dumps(fixture))
+                research(self.work, frozen=path, mode="library-only", enrich_abstracts="ads")
+                data = read_json(self.path)
+                self.assertEqual(data["requests"][-1]["status"], status)
+                self.assertFalse(data["papers"]["Control"]["abstract"])
+                self.assertNotIn("abstract_source", data["papers"]["Control"])
+
+    def test_enrichment_is_opt_in_and_rejects_missing_fixtures(self):
+        initial = self.discover(mode="automatic")
+        self.assertFalse(any(r["origin"] == "enrichment" for r in initial["requests"]))
+        self.assertFalse(initial["papers"]["Control"]["abstract"])
+        path = self.raw / "invalid.json"
+        for text in ("null", "{}"):
+            path.write_text(text)
+            with self.assertRaises(WorkspaceError):
+                research(self.work, frozen=path, enrich_abstracts="ads-first")
+        self.assertEqual(initial, read_json(self.path))
+
+    def test_explicit_catalog_routes_only_its_own_credentials(self):
+        from utils import scholar_utils as scholar
+
+        with (
+            patch.object(scholar, "LIT_SEARCH_BACKEND", "s2"),
+            patch.object(scholar, "ADS_API_TOKEN", "example-ads"),
+            patch.object(scholar, "S2_API_KEY", "example-s2"),
+            patch.object(scholar.requests, "get") as get,
+        ):
+            get.return_value.json.return_value = {"response": {"docs": [], "numFound": 0}}
+            scholar.catalog_records("identifier", "doi:10.0000/control", backend="ads")
+            self.assertEqual(
+                get.call_args.kwargs["headers"], {"Authorization": "Bearer example-ads"}
+            )
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            get.return_value.status_code = 404
+            scholar.catalog_records("identifier", "doi:10.0000/control")
+            self.assertEqual(get.call_args.kwargs["headers"], {"X-API-KEY": "example-s2"})
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
+    def test_frozen_enrichment_failure_never_uses_live_credentials(self):
+        fixture = read_json(CATALOG)
+        fixture["enrichment"]["ads"] = {}
+        path = self.raw / "missing.json"
+        path.write_text(json.dumps(fixture))
+        self.assertEqual(
+            self.run_cli(
+                "research", "--mode", "library-only", "--frozen", path, "--enrich-abstracts", "ads"
+            ),
+            3,
+        )
+        data = read_json(self.path)
+        self.assertEqual(data["requests"][0]["status"], "failed")
+        self.assertFalse(selection(self.work)["Control"]["abstract"])
+        research(self.work, review=True)
+        self.assertEqual(read_json(self.path)["problems"], data["problems"])
+
+    def test_live_enrichment_falls_back_and_stops_rate_limited_provider(self):
+        import requests
+
+        from utils import scholar_utils as scholar
+
+        with (self.raw / "references.bib").open("a") as f:
+            f.write("@article{Extra,title={Second control},year={2019},doi={10.0000/extra}}\n")
+            f.write("@article{Late,title={Late control},year={2029},doi={10.0000/late}}\n")
+        response = requests.Response()
+        response.status_code = 429
+        with (
+            patch.object(scholar, "ADS_API_TOKEN", "fake"),
+            patch.object(scholar, "S2_API_KEY", "fake"),
+            patch.object(scholar, "LIT_SEARCH_BACKEND", "s2"),
+            patch.object(
+                scholar,
+                "catalog_records",
+                side_effect=[
+                    requests.HTTPError("sensitive details", response=response),
+                    ([{"doi": "10.0000/control", "abstract": "Evidence."}], False),
+                    ([{"doi": "10.0000/extra", "abstract": "More evidence."}], False),
+                ],
+            ) as get,
+            patch("pipeline.research.time.sleep") as pause,
+        ):
+            self.assertEqual(
+                self.run_cli("research", "--mode", "library-only", "--enrich-abstracts"), 0
+            )
+            self.assertEqual(scholar.LIT_SEARCH_BACKEND, "s2")
+        self.assertEqual([c.kwargs["backend"] for c in get.call_args_list], ["ads", "s2", "s2"])
+        self.assertTrue(all(c.args[0] == "identifier" for c in get.call_args_list))
+        pause.assert_called_once()
+        self.assertNotIn("sensitive details", self.path.read_text())
+        self.assertIn("HTTP 429", self.path.read_text())
+        self.assertEqual(selection(self.work)["Extra"]["abstract"], "More evidence.")
+        self.assertNotIn("Late", selection(self.work))
+
     def test_offline_review_and_rediscovery(self):
         self.assertEqual(self.run_cli("research", "--frozen", CATALOG), 0)
         data = read_json(self.path)
