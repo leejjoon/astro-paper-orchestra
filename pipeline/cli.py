@@ -155,7 +155,9 @@ def parser():
                          "Use configured ADS then Semantic Scholar, or limit to one catalog.")
     sp = add("review-literature", research, "Apply citation_policy.yaml offline.", model=False)
     sp.set_defaults(review=True, log_status=True)
-    add("literature", drafting.literature, "Write Introduction and Related Work from the selection.")
+    sp = add("literature", drafting.literature, "Write Introduction and Related Work from the selection.")
+    sp.add_argument("--claims", help="Render saved claim JSON against literature_passages.json offline.")
+    sp.add_argument("--no-compile", action="store_true", help="Save LaTeX without compiling a PDF.")
     sp = add("plotting", figures.plotting, "Generate figures from the outline's plotting_plan.")
     sp.add_argument("--image-model", dest="image_model")
 

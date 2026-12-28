@@ -1,0 +1,99 @@
+# Review the evidence for the opening sections
+
+A calibration paper can explain how a reference spectrum tracks drift.
+The measured velocity and reduction software belong to the author's
+experimental log. The [synthetic example](examples/grounded-literature/)
+keeps those statements on separate lines. Each sentence has its own
+evidence IDs, and only literature sentences receive citations.
+
+## Run the example offline
+
+From the repository root, use the normal Paper Orchestra Python environment.
+The example uses invented studies, a saved outline and a saved proposal.
+It needs no model, catalog, TeX installation or credentials.
+
+```bash
+example=design/examples/grounded-literature
+work=$(mktemp -d)
+python run_steps.py init --workdir "$work" --materials "$example/raw_materials" --cutoff 2026-01
+cp design/examples/literature/outline.json "$work/outline.json"
+python run_steps.py research --workdir "$work" --mode library-only
+cat "$work/literature_agent_output/reading_list.md"
+python run_steps.py literature --workdir "$work" --claims "$example/claims.json" --no-compile
+cat "$work/literature_agent_output/literature_claims.md"
+```
+
+Read the calibration sentence in `latex_writeup/template.tex`. It cites
+`Calibration`. The sentences containing `+6.2 m/s` and `DriftTool v3.4.1`
+point to separate log lines in the review and carry no literature citation.
+Related Work discusses the limitation of the calibration, the possibility
+of starspots and the difficulty of distinguishing the two explanations.
+The bibliography in `latex_writeup/references.bib` comes from the reviewed
+library and includes eligible papers available for later sections.
+
+## Use your own passages
+
+1. Run [research and review](literature-research.md). Inspect the reading
+   list and approve the papers you intend to make available. The manuscript
+   author is responsible for verifying each excerpt against its source.
+2. Add [literature_passages.json](examples/grounded-literature/raw_materials/literature_passages.json)
+   to the workspace's `raw_materials/` directory. Supply a `passages` array.
+   Give each excerpt a unique `ref-` ID, the reading list's exact citation
+   `key`, a `location` such as a page and paragraph, the verbatim `text`
+   and a `role`. Use `context`, `method` or `result` for supporting material.
+   Use `alternative`, `limitation` or `gap` for passages that must remain
+   visible. Choose a new ID when replacing an excerpt.
+3. Run `python run_steps.py literature --workdir "$work"` to request claims
+   from the configured model. Use only excerpts suitable for that provider.
+   The model receives the opening plan, guidelines, eligible excerpts, required
+   keys and indexed author passages. Pending, excluded and body-only papers
+   are unavailable as references for the opening. The application makes
+   no catalog requests during this step.
+4. Review `literature_agent_output/literature_claims.md` alongside the original
+   sources. The JSON report links each proposed sentence to IDs, source
+   locations, excerpts and the generated template line when accepted.
+   Confirm that each citation supports the wording and that qualifications
+   and alternative interpretations are still present.
+
+The file enables passage-based drafting for the local step runner. Existing
+projects without this file keep their original literature workflow. All
+bundled templates have paired INTRODUCTION and RELATED WORK comment
+markers. Custom templates need those same markers and support for `\citep`.
+Use `--no-compile` to generate just the source files and review.
+
+## Correct a draft
+
+Edit `literature_agent_output/literature_draft.json` using the
+[example format](examples/grounded-literature/claims.json). Each entry is a
+single plain sentence ending in punctuation. Use `kind` equal to `author`
+with `p-` IDs from the [materials inventory](07-outline-evidence.md), or
+`literature` with `ref-` IDs from the collection. The application derives
+citation keys and renders LaTeX locally. Leave the evidence list empty to
+flag an unsupported proposal.
+
+```bash
+python run_steps.py literature --workdir "$work" \
+  --claims "$work/literature_agent_output/literature_draft.json" --no-compile
+```
+
+For a negative control, change the calibration sentence to “The reference
+spectrum measured +6.2 m/s with DriftTool v3.4.1.” Keep its `ref-drift` link.
+The command exits with code 3 and records both missing literals. The prior
+template and bibliography stay intact. Restore the method sentence and
+rerun before `write`.
+
+Checks cover source type, eligibility, shared words, literal numbers, common
+velocity units, dotted versions and some wording that indicates negation or
+uncertainty. Every cited paper must contain the claimed literals in its own
+linked passages. The checks can flag sound paraphrases or miss overclaims.
+They cannot prove scientific support or detect every possible unit or version.
+Use `citecheck` for a separate full-text review of the later manuscript.
+
+The unfilled template remains in `latex_writeup/template_skeleton.tex`.
+Reruns back up the previous template, bibliography, proposal and review
+under `history/literature_*/`. The backup's `latex_writeup/template.tex`
+contains manual edits and `literature_agent_output/updated_template.tex`
+holds the previous generated version. Revise linked sentences through the
+claim file to keep their evidence current. The body writer checks the
+opening before and after generation. Changes to passages or author records
+require a fresh literature run.

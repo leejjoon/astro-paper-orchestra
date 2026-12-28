@@ -31,6 +31,7 @@ INPUTS:
 CRITICAL INSTRUCTIONS:
 
 1. Existing Content Preservation: 
+   - Preserve both surrounding comment markers and every sentence of a filled Introduction or Related Work section.
    - DO NOT modify the text, style, or content of sections that are already filled in 'template.tex'. 
    - Come up with a good title if it's missing, fill in the author names if missing.
    - Keep the preamble (packages) exactly as is.

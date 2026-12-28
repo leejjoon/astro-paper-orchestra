@@ -27,6 +27,7 @@ from google.genai import types  # type: ignore
 
 from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
+    passage_writer_prompt,
 )
 from utils.gemini_utils import call_gemini_with_contents, parse_gemini_latex_results
 from utils.llm_gateway import SearchNotConfigured
@@ -555,6 +556,19 @@ class HybridLiteratureAgent:
         if response_dict["parsed_response"]:
             return response_dict["parsed_response"].get("candidates", [])
         return []
+
+    def draft_claims(self, outline, sources, papers):
+        payload = {
+            "intro_related_work_plan": outline.get("intro_related_work_plan", {}),
+            "guidelines": self.context_files.get("conference_guidelines.md", ""),
+            "passages": sources,
+            "required_keys": [k for k, p in papers.items() if p["policy"] == "must_cite"],
+        }
+        return call_gemini_with_contents(
+            model_name=self.model_name,
+            contents=["Draft the opening sections as JSON.", json.dumps(payload)],
+            generation_configs={"system_instruction": passage_writer_prompt},
+        )["parsed_response"]
 
     def _synthesize_content(self, outline, papers: List[PaperData], cutoff_date: str):
         paper_keys = [p.citation_key for p in papers]

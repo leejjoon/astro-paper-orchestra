@@ -1,0 +1,32 @@
+{
+  "passages": [
+    {
+      "id": "ref-drift",
+      "key": "Calibration",
+      "role": "method",
+      "location": "Methods, paragraph 2",
+      "text": "Nightly comparisons of a stable reference spectrum trace instrumental drift."
+    },
+    {
+      "id": "ref-control",
+      "key": "Calibration",
+      "role": "limitation",
+      "location": "Discussion, paragraph 1",
+      "text": "The reference spectrum cannot diagnose changes on the target star."
+    },
+    {
+      "id": "ref-spots",
+      "key": "Activity",
+      "role": "alternative",
+      "location": "Results, paragraph 3",
+      "text": "Rotating starspots can mimic a radial velocity shift."
+    },
+    {
+      "id": "ref-gap",
+      "key": "Activity",
+      "role": "gap",
+      "location": "Discussion, paragraph 2",
+      "text": "Velocity measurements alone cannot distinguish starspots from instrumental drift."
+    }
+  ]
+}

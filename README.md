@@ -173,6 +173,13 @@ The [reading list guide](design/literature-research.md) includes a synthetic ast
 example that runs without API keys or model calls. It explains the selection modes,
 how to follow references and how to change your decisions between searches.
 
+For [passage-based drafting](design/literature-claims.md), supply a frozen
+collection of excerpts in `raw_materials/literature_passages.json`. The
+`literature` step pairs each sentence with an author record or reference
+passage. Inspect `literature_agent_output/literature_claims.md` before `write`.
+The guide includes an offline example that separates a calibration method
+from the author's measured velocity and software version.
+
 #### Checking the draft against its sources
 ```bash
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text

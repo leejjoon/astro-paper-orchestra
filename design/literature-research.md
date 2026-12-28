@@ -164,6 +164,8 @@ backed up under `history/`.
 
 When ready, run `literature` with your configured writing model. It uses the
 selection for Introduction and Related Work without repeating the searches.
+If you have reference excerpts, follow the [passage review guide](literature-claims.md)
+to see the evidence for each sentence and revise the claims before drafting the body.
 Review the generated template before `write`. If the selection changes, rerun
 `literature` first. The writer checks recognized citation commands against the
 eligible keys and flags missing mandatory citations. A citation still needs

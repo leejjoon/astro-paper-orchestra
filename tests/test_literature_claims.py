@@ -1,0 +1,251 @@
+"""A synthetic calibration reference supports a method, never the author's velocity."""
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import bibtexparser
+
+from citations.manuscript import cite_occurrences
+from methods.literature_claims import section_spans
+from pipeline import Workspace, WorkspaceError, drafting
+from pipeline.cli import main
+from pipeline.research import read_json, research
+from utils import step_problems
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "design/examples/grounded-literature"
+PROPOSE = "methods.agents.literature_review_agent.call_gemini_with_contents"
+
+
+class LiteratureClaimTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(step_problems.clear)
+        step_problems.clear()
+        self.work = Workspace(tmp.name)
+        self.output = Path(self.work.lit_dir)
+        self.template = Path(self.work.template)
+        self.packet = Path(self.work.materials) / "literature_passages.json"
+        self.claims = Path(tmp.name) / "claims.json"
+        self.report = self.output / "literature_claims.json"
+        self.bib = Path(self.work.latex) / "references.bib"
+        network = patch("requests.sessions.Session.request", side_effect=AssertionError("network"))
+        network.start()
+        self.addCleanup(network.stop)
+        drafting.init(self.work, materials=EXAMPLE / "raw_materials", cutoff="2026-01")
+        shutil.copy(EXAMPLE.parent / "literature/outline.json", self.work.outline)
+        research(self.work, mode="library-only")
+
+    def replay(self, draft=None):
+        draft = draft or read_json(EXAMPLE / "claims.json")
+        self.claims.write_text(json.dumps(draft))
+        with (
+            patch(PROPOSE, side_effect=AssertionError("model")),
+            patch("pipeline.drafting.compile_tex", side_effect=AssertionError("compile")),
+        ):
+            return main(
+                [
+                    "literature",
+                    "--workdir",
+                    self.work.root,
+                    "--claims",
+                    str(self.claims),
+                    "--no-compile",
+                ]
+            )
+
+    def test_method_only_and_source_coordinates(self):
+        self.assertEqual(self.replay(), 0)
+        report = read_json(self.report)
+        self.assertTrue(report["ready"])
+        lines = self.template.read_text().splitlines()
+        self.assertEqual(len(report["claims"]), 7)
+        for row in report["claims"]:
+            text = lines[row["line"] - 1]
+            self.assertTrue(text.startswith(row["text"][:-1]))
+            self.assertEqual([x["key"] for x in cite_occurrences(text)], row["keys"])
+            for ref in row["evidence_ids"]:
+                self.assertTrue(report["passages"][ref]["location"])
+        self.assertIn(
+            r"\citep{Calibration}", next(line for line in lines if "stable reference" in line)
+        )
+        for literal in ("+6.2 m/s", "v3.4.1"):
+            self.assertNotIn(r"\cite", next(line for line in lines if literal in line))
+        review = self.report.with_suffix(".md").read_text()
+        self.assertIn("experimental_log.md line 1", review)
+        self.assertIn("Methods, paragraph 2", review)
+        self.assertIn("Nightly comparisons", review)
+        keys = {e["ID"] for e in bibtexparser.loads(self.bib.read_text()).entries}
+        self.assertEqual(keys, {r["key"] for r in cite_occurrences(self.template.read_text())})
+        self.assertEqual(keys, {"Calibration", "Activity"})
+
+    def test_velocity_and_version_cannot_be_moved_to_method_paper(self):
+        self.assertEqual(self.replay(), 0)
+        self.template.write_text(self.template.read_text() + "\n% Author edits\n")
+        previous = self.template.read_bytes()
+        previous_bib = self.bib.read_bytes()
+        draft = read_json(EXAMPLE / "claims.json")
+        draft["introduction"][1]["text"] = (
+            "The calibration measured a shift of +6.2 m/s with DriftTool v3.4.1."
+        )
+        self.assertEqual(self.replay(draft), 3)
+        self.assertEqual(self.template.read_bytes(), previous)
+        self.assertEqual(self.bib.read_bytes(), previous_bib)
+        review = read_json(self.report)
+        self.assertFalse(review["ready"])
+        issues = " ".join(review["claims"][1]["issues"])
+        for term in ("Calibration", "+6.2m/s", "v3.4.1"):
+            self.assertIn(term, issues)
+        with self.assertRaisesRegex(WorkspaceError, "current selection"):
+            drafting.write(self.work)
+
+    def test_reject_untraceable_claims(self):
+        for change, reason in [
+            ({"evidence_ids": []}, "No passage"),
+            ({"evidence_ids": ["ref-imaginary"]}, "ineligible"),
+            ({"evidence_ids": ["ref-drift", "ref-drift"]}, "Repeated"),
+            ({"kind": "author"}, "Wrong source type"),
+            ({"text": r"Instrumental drift \cite{Activity}."}, "plain sentence"),
+            ({"text": "We measured instrumental drift."}, "Separate"),
+            ({"text": "Galaxies collide."}, "relevance"),
+        ]:
+            with self.subTest(change=change):
+                draft = read_json(EXAMPLE / "claims.json")
+                draft["introduction"][1].update(change)
+                self.assertEqual(self.replay(draft), 3)
+                self.assertIn(reason, " ".join(read_json(self.report)["claims"][1]["issues"]))
+
+    def test_competing_interpretation_limitation_and_gap_are_required(self):
+        draft = read_json(EXAMPLE / "claims.json")
+        draft["related_work"] = draft["introduction"][1:2]
+        self.assertEqual(self.replay(draft), 3)
+        for role in ("alternative", "limitation", "gap"):
+            self.assertIn(f"Missing {role}", " ".join(read_json(self.report)["issues"]))
+
+    def test_negation_and_uncertainty_are_not_silently_dropped(self):
+        draft = read_json(EXAMPLE / "claims.json")
+        draft["related_work"][0]["text"] = (
+            "The reference spectrum diagnoses changes on the target star."
+        )
+        draft["related_work"][1]["text"] = "Rotating starspots explain the radial velocity shift."
+        self.assertEqual(self.replay(draft), 3)
+        report = self.report.with_suffix(".md").read_text()
+        self.assertIn("negative statement", report)
+        self.assertIn("uncertainty", report)
+
+    def test_each_paper_has_to_support_the_number_independently(self):
+        packet = read_json(self.packet)
+        packet["passages"][2]["text"] += "The radial velocity simulation used 8 observations."
+        self.packet.write_text(json.dumps(packet))
+        draft = read_json(EXAMPLE / "claims.json")
+        draft["related_work"][1].update(
+            text="Instrumental drift and starspots can affect all 8 observations.",
+            evidence_ids=["ref-spots", "ref-drift"],
+        )
+        self.assertEqual(self.replay(draft), 3)
+        self.assertIn("Calibration lacks", self.report.with_suffix(".md").read_text())
+
+    def test_model_only_sees_permitted_passages(self):
+        packet = read_json(self.packet)
+        packet["passages"].append(
+            dict(packet["passages"][0], id="ref-hidden", key="Hidden", text="SECRET EXCERPT")
+        )
+        self.packet.write_text(json.dumps(packet))
+        with patch(
+            PROPOSE, return_value={"parsed_response": read_json(EXAMPLE / "claims.json")}
+        ) as model:
+            drafting.literature(self.work, no_compile=True)
+        payload = json.loads(model.call_args.kwargs["contents"][1])
+        self.assertNotIn("SECRET EXCERPT", json.dumps(payload))
+        self.assertEqual(payload["required_keys"], ["Calibration"])
+        self.assertEqual(payload["passages"]["ref-drift"]["key"], "Calibration")
+        self.assertNotIn("ref-hidden", read_json(self.report)["passages"])
+        draft = read_json(EXAMPLE / "claims.json")
+        draft["introduction"][1]["evidence_ids"] = ["ref-hidden"]
+        self.assertEqual(self.replay(draft), 3)
+
+    def test_reviewed_library_required_and_duplicate_ids_rejected(self):
+        packet = read_json(self.packet)
+        packet["passages"].append(packet["passages"][0])
+        self.packet.write_text(json.dumps(packet))
+        original = self.template.read_text()
+        with self.assertRaisesRegex(WorkspaceError, "Duplicate passage"):
+            drafting.literature(self.work, claims=EXAMPLE / "claims.json", no_compile=True)
+        self.assertEqual(original, self.template.read_text())
+        (self.output / "reading_list.json").unlink()
+        with self.assertRaises(WorkspaceError):
+            drafting.literature(self.work, claims=EXAMPLE / "claims.json", no_compile=True)
+
+    def test_rerun_retains_edited_original_and_recovers_generated_and_manual_versions(self):
+        original = self.template.read_text().replace("Paper Title", "Our velocity study")
+        self.template.write_text(original)
+        self.assertEqual(self.replay(), 0)
+        generated = self.template.read_text()
+        self.template.write_text(generated.replace("Our simulated target", "The observed target"))
+        manual = self.template.read_text()
+        self.bib.write_text("% Manual bibliography")
+        self.assertEqual(self.replay(), 0)
+        self.assertEqual(Path(self.work.template_skeleton).read_text(), original)
+        self.assertEqual(self.template.read_text(), generated)
+        backups = list(Path(self.work.history).glob("literature_*/latex_writeup/template.tex"))
+        saved = next(p for p in backups if p.read_text() == manual)
+        self.assertEqual(saved.with_name("references.bib").read_text(), "% Manual bibliography")
+        old = saved.parents[1] / "literature_agent_output"
+        self.assertEqual((old / "updated_template.tex").read_text(), generated)
+        self.assertTrue(read_json(old / "literature_claims.json")["ready"])
+
+    def test_all_bundled_templates_keep_other_sections(self):
+        for path in (ROOT / "templates").glob("*/template.tex"):
+            with self.subTest(template=path.parent.name):
+                original = path.read_text()
+                self.template.write_text(original)
+                Path(self.work.template_skeleton).write_text(original)
+                self.assertEqual(self.replay(), 0)
+                filled = self.template.read_text()
+                for a, b in reversed(list(section_spans(filled).values())):
+                    filled = filled[:a] + filled[b:]
+                for a, b in reversed(list(section_spans(original).values())):
+                    original = original[:a] + original[b:]
+                self.assertEqual(original, filled)
+
+    def test_body_writer_cannot_change_reviewed_opening(self):
+        self.assertEqual(self.replay(), 0)
+        draft = Path(self.work.draft)
+        draft.write_text("Author body")
+        text = self.template.read_text()
+        with (
+            patch(
+                "methods.agents.section_writing_agent.call_llm_with_images",
+                return_value={"parsed_response": text.replace("+6.2", "+16.2")},
+            ),
+            self.assertRaisesRegex(WorkspaceError, "Opening changed"),
+        ):
+            drafting.write(self.work)
+        self.assertEqual(draft.read_text(), "Author body")
+        self.packet.write_text(self.packet.read_text().replace("Rotating", "Dark rotating"))
+        with self.assertRaisesRegex(WorkspaceError, "current selection"):
+            drafting.write(self.work)
+
+    def test_edit_claims_and_replay_before_writing(self):
+        self.assertEqual(self.replay(), 0)
+        path = self.output / "literature_draft.json"
+        path.write_text(path.read_text().replace("across nights", "between nights"))
+        with self.assertRaisesRegex(WorkspaceError, "claims or review changed"):
+            drafting.write(self.work)
+        drafting.literature(self.work, claims=path, no_compile=True)
+        text = self.template.read_text()
+        self.assertIn("drift between nights", text)
+        with (
+            patch(
+                "methods.agents.section_writing_agent.call_llm_with_images",
+                return_value={"parsed_response": text},
+            ),
+            patch("pipeline.drafting.compile_tex", return_value=self.work.template),
+        ):
+            drafting.write(self.work)
+        self.assertIn("drift between nights", Path(self.work.draft).read_text())

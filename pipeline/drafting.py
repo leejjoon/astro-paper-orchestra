@@ -125,17 +125,25 @@ def outline(work: Workspace, *, model=None):
     )
 
 
-def literature(work: Workspace, *, model=None):
+def literature(work: Workspace, *, model=None, claims=None, no_compile=False):
     from methods.agents.literature_review_agent import HybridLiteratureAgent
 
-    from .research import handoff_id, selection, write_introduction
+    from .research import handoff_id, passage_file, selection, write_introduction
 
     cfg = work.load_config()
     require(work.outline, "Run `outline` first.")
     allowed = selection(work)
+    grounded = passage_file(work).exists()
+    if claims and not grounded:
+        raise WorkspaceError("Supply raw_materials/literature_passages.json before rendering claims.")
+    if grounded and allowed is None:
+        raise WorkspaceError("Run research and review the reading list before using passages.")
     if allowed is None and not osp.exists(work.citation_map):
         raise WorkspaceError("Run research and review the reading list before literature.")
     model = model or cfg["writer_model"]
+    if claims:
+        model = "saved claims"
+    selection_id = handoff_id(work, allowed)
     template = work.input_template()
     outputs = [work.lit_dir, work.template, osp.join(work.latex, "references.bib")]
     if template == work.template:
@@ -160,41 +168,87 @@ def literature(work: Workspace, *, model=None):
         # Existing one-step workspaces can rerun until they adopt the reading list.
         agent.run(outline_path=work.outline, cutoff_date=cfg["research_cutoff"])
     else:
-        write_introduction(work, agent, allowed)
+        if not write_introduction(work, agent, allowed, claims):
+            work.mark("literature", model=model, selection=None)
+            return
+        if grounded and handoff_id(work, selection(work)) != selection_id:
+            raise WorkspaceError("Evidence changed during drafting. Rerun literature.")
 
     # Same hand-off as the original pipeline: the filled-in template and the
     # bibliography become the writer's starting point.
     shutil.copy(osp.join(work.lit_dir, "updated_template.tex"), work.template)
     shutil.copy(osp.join(work.lit_dir, "references.bib"), osp.join(work.latex, "references.bib"))
-    work.mark("literature", model=model, selection=handoff_id(work, allowed))
+    work.mark(
+        "literature", model=model, selection=selection_id,
+        opening=opening_id(work) if grounded else None,
+    )
 
-    pdf = compile_tex(work.template)
-    report(
-        t0,
-        [
-            osp.join(work.lit_dir, "references.bib"),
-            work.citation_map,
-            work.template,
-            pdf or osp.join(work.latex, "template.pdf"),
-        ],
-    )
-    print(
-        "\nReview the cited papers (citation_map.json) and the Introduction/Related Work in "
-        "latex_writeup/template.tex. Edits to template.tex are kept by `write`."
-    )
+    outputs = [osp.join(work.lit_dir, "references.bib"), work.citation_map, work.template]
+    if grounded:
+        outputs.extend(osp.join(work.lit_dir, "literature_claims." + ext) for ext in ("md", "json"))
+    if not no_compile:
+        outputs.append(compile_tex(work.template) or osp.join(work.latex, "template.pdf"))
+    report(t0, outputs)
+    if grounded:
+        print(
+            "Review literature_claims.md before writing. To revise the opening, edit "
+            "literature_draft.json and rerun literature with --claims."
+        )
+    else:
+        print(
+            "\nReview the cited papers (citation_map.json) and the Introduction/Related Work in "
+            "latex_writeup/template.tex. Edits to template.tex are kept by `write`."
+        )
+
+
+def opening_id(work):
+    """Bind the writer's input to the same proposed sentences and evidence report."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    for name in ("literature_draft.json", "literature_claims.json", "updated_template.tex"):
+        path = Path(work.lit_dir) / name
+        require(path, "Rerun literature to rebuild the opening.")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def check_opening(work, path):
+    """Keep the verified opening intact when the body writer fills other sections."""
+    from methods.literature_claims import section_spans
+
+    def sections(file):
+        tex = Path(file).read_text()
+        try:
+            return [" ".join(tex[a:b].split()) for a, b in section_spans(tex).values()]
+        except ValueError as exc:
+            raise WorkspaceError(f"Cannot verify the literature sections. {exc}") from exc
+
+    original = Path(work.lit_dir) / "updated_template.tex"
+    require(original, "Rerun literature to rebuild the opening.")
+    if sections(path) != sections(original):
+        raise WorkspaceError(
+            "Opening changed. Update literature_draft.json and rerun literature with --claims."
+        )
 
 
 def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
     from methods.agents.section_writing_agent import SectionWritingAgent
 
-    from .research import check_citations, handoff_id, selection
+    from .research import check_citations, handoff_id, passage_file, selection
 
     cfg = work.load_config()
     allowed = selection(work)
+    grounded = passage_file(work).exists()
+    state = work.load_state().get("literature", {})
     if allowed is not None:
-        if work.load_state().get("literature", {}).get("selection") != handoff_id(work, allowed):
+        if state.get("selection") != handoff_id(work, allowed):
             raise WorkspaceError("Run literature with the current selection before writing.")
         check_citations(Path(work.template).read_text(), allowed)
+        if grounded:
+            if state.get("opening") != opening_id(work):
+                raise WorkspaceError("The claims or review changed. Rerun literature with --claims.")
+            check_opening(work, work.template)
     require(work.citation_map, "Run `literature` first.")
     model = model or cfg["writer_model"]
     outline = work.lit_outline if osp.exists(work.lit_outline) else work.outline
@@ -220,6 +274,13 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
             candidate = Path(folder) / "candidate.tex"
             writer.run(output_path=str(candidate))
             check_citations(candidate.read_text(), allowed, final=True)
+            if grounded:
+                if (
+                    state["selection"] != handoff_id(work, selection(work))
+                    or state["opening"] != opening_id(work)
+                ):
+                    raise WorkspaceError("Evidence changed during writing. Rerun literature.")
+                check_opening(work, candidate)
             candidate.replace(work.draft)
     pdf = compile_tex(work.draft) if osp.exists(work.draft) else None
     work.mark("write", model=model, compiled=bool(pdf))

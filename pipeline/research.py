@@ -428,10 +428,17 @@ def selection(work):
     return allowed
 
 
+def passage_file(work):
+    return Path(work.materials) / "literature_passages.json"
+
+
 def handoff_id(work, allowed):
     if allowed is None:
         return None
-    return hashlib.sha256(dump([allowed, read_json(work.outline)]).encode()).hexdigest()
+    inputs = [allowed, read_json(work.outline)]
+    if passage_file(work).exists():
+        inputs.extend(Path(p).read_text() for p in (passage_file(work), work.idea, work.log))
+    return hashlib.sha256(dump(inputs).encode()).hexdigest()
 
 
 def check_citations(text, allowed, *, final=False):
@@ -450,7 +457,44 @@ def check_citations(text, allowed, *, final=False):
                 )
 
 
-def write_introduction(work, agent, allowed):
+def grounded_opening(work, agent, outline, papers, claims):
+    from pydantic import ValidationError
+
+    from methods import literature_claims as grounding
+
+    folder = Path(work.lit_dir)
+    context = agent.context_files
+    try:
+        sources = grounding.evidence(
+            read_json(passage_file(work)),
+            papers,
+            context["idea.md"],
+            context["experimental_log.md"],
+            work.config["idea_filename"],
+            work.config["experimental_log_filename"],
+        )
+        grounding.section_spans(context["template.tex"])
+        draft = read_json(claims) if claims else agent.draft_claims(outline, sources, papers)
+        latex, review = grounding.render(context["template.tex"], draft, sources, papers)
+    except ValidationError as exc:
+        first = exc.errors(include_input=False)[0]
+        raise WorkspaceError(
+            f"Invalid literature input at {first['loc']} ({first['msg']})."
+        ) from exc
+    except (OSError, ValueError) as exc:
+        raise WorkspaceError(f"Check the literature passages and claims. {exc}") from exc
+    (folder / "literature_draft.json").write_text(dump(draft))
+    (folder / "literature_claims.json").write_text(dump(review))
+    (folder / "literature_claims.md").write_text(grounding.markdown(review))
+    if latex is None:
+        step_problems.error(
+            "literature",
+            "Candidate withheld. Review literature_claims.md and revise literature_draft.json.",
+        )
+    return latex
+
+
+def write_introduction(work, agent, allowed, claims=None):
     """Use the reviewed map for both section suggestions and the Introduction prompt."""
     from methods.agents.literature_review_agent import PaperData
 
@@ -483,9 +527,16 @@ def write_introduction(work, agent, allowed):
     outline = agent._inject_citations_into_outline(outline, registry)
     papers = [p for p in registry.values() if p.seed_section != "body"]
     check_citations(agent.context_files["template.tex"], allowed)
-    latex = agent._synthesize_content(outline, papers, work.config["research_cutoff"])
+    if passage_file(work).exists():
+        eligible = {p.citation_key: allowed[p.citation_key] for p in papers}
+        latex = grounded_opening(work, agent, outline, eligible, claims)
+        if latex is None:
+            return False
+    else:
+        latex = agent._synthesize_content(outline, papers, work.config["research_cutoff"])
     if not latex:
         raise WorkspaceError("The Introduction writer returned no text.")
     check_citations(latex, allowed)
     Path(work.lit_outline).write_text(dump(outline))
     (Path(work.lit_dir) / "updated_template.tex").write_text(latex)
+    return True
