@@ -25,7 +25,7 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
     summaries   prepare optional paper notes for the writer
     write       -> latex_writeup/raw_draft_paper.tex (+ compiled raw_draft_paper.pdf)
     refine      -> refine/round_N/ (reviewer feedback, revised .tex and .pdf)
-    factcheck   list numbers in a draft that are not in the materials
+    factcheck   flag missing values and conflicts in signs or units
     citecheck   check every citation against the cited paper's full text (papertrail corpus)
     citefix     apply proposed citation fixes by id
     status      show what has been done and where the files are
@@ -187,7 +187,7 @@ def parser():
     sp.add_argument("--from-tex", help="Refine this .tex instead of the latest result.")
     sp.add_argument("--review-model", help="Model for the reviews in this run (overrides review_model).")
 
-    sp = add("factcheck", verification.factcheck, "List unsupported numbers in a draft.", model=False)
+    sp = add("factcheck", verification.factcheck, "Flag missing values and sign or unit conflicts.", model=False)
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
     sp.add_argument("--sources", nargs="*", help="Extra source files (e.g. current JSON reports).")
     sp.add_argument("--show", type=int, default=30, help="How many findings to print.")

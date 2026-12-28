@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from methods.materials import inventory
+from utils.factcheck import velocity_notation
 
 SECTIONS = ("Introduction", "Related Work")
 REVIEW_ROLES = {"alternative", "limitation", "gap"}
@@ -29,11 +30,6 @@ COMMON_WORDS = {
     "both",
     "same",
 }
-# Match only a reciprocal second. In particular, ms⁻¹ is not m s⁻¹.
-VELOCITY = re.compile(
-    r"(?<=\d)\s*(?P<length>[ck]?m)"
-    r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
-)
 # Keep signs, written precision, dotted software versions and units together.
 LITERAL = re.compile(
     r"(?<![\w.])(?:v(?=\d))?[+-]?(?:\d+(?:\.\d+)*|\.\d+)(?:e[+-]?\d+)?"
@@ -92,11 +88,6 @@ def evidence(packet, papers, idea, log, idea_name, log_name):
             "location": f"{p['source']} line {p['line']}",
         }
     return sources
-
-
-def velocity_notation(text):
-    """Use the same spelling for comparison and for pdfLaTeX output."""
-    return VELOCITY.sub(r" \g<length>/s", text)
 
 
 def literals(text):

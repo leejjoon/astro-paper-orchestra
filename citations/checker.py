@@ -40,10 +40,17 @@ RESULT_SCHEMA = """{"claim_id": "...", "attributed_claim": "...", "verdict": "..
 
 
 def _claims_block(items: list[dict]) -> str:
-    return "\n\n".join(
+    instructions = (
+        "Return exactly one entry per claim_id. Copy each ID verbatim, without suffixes. "
+        "For each ID, assess only the citation marked ⟦ ⟧ in its target sentence. "
+        "Use the paragraph to resolve references. Other sentences and citations "
+        "in it do not add claims to this ID."
+    )
+    return instructions + "\n\n" + "\n\n".join(
         f"claim_id: {o['claim_id']}\ncitation key: {o['key']} (the cited paper)\n"
         f"section of the draft: {o['section']}\n"
-        f"paragraph (the citation being checked is inside ⟦ ⟧):\n{o['paragraph']}"
+        f"target sentence: {o['sentence']}\n"
+        f"paragraph for context only:\n{o['paragraph']}"
         for o in items
     )
 

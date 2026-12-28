@@ -40,8 +40,12 @@ PY
 
 The value 42 appears in the log. The report flags **57 on line 3** and **TODO on line 4**.
 The [expected JSON](examples/factcheck/expected.json) gives the exact row fields.
-A matching value anywhere in a source can suppress a warning, even if it has a different
-meaning or unit. The current algorithm skips small integers and some LaTeX commands.
+For recognized velocities, ppm and percentages, the checker compares the sign
+within the same unit when that unit is recorded. Unrecognized or missing units
+limit the comparison. Small integers without a recognized unit and some LaTeX
+commands are skipped. A matching quantity for a different sample can still
+suppress a warning. The local CLI also reports a reason and marks lines that
+contain a citation. The hosted JSON keeps its three fields per finding.
 Treat findings as prompts for review. A clean report cannot establish scientific validity.
 
 ## Plugin contract

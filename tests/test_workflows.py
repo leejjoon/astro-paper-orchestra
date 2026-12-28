@@ -115,6 +115,21 @@ class OfflineWorkflow(unittest.TestCase):
         self.cache.write_text(json.dumps(old))
         self.assertEqual([r["explanation"] for r in self.check_draft(tex)], ["0", "1"])
 
+    def test_repeated_paper_has_distinct_sentence_targets(self):
+        prompts = []
+
+        def capture(prompt):
+            prompts.append(prompt)
+            return model(prompt)
+
+        second = r"They also cover the infrared \citep{A}."
+        self.check_draft(TEX + "\n" + second, llm=capture, mode="full")
+        (prompt,) = prompts
+        self.assertEqual(
+            re.findall(r"^target sentence: (.*)$", prompt, re.M),
+            [s.replace(r"\citep{A}", r"⟦\citep{A}⟧") for s in (TEX, second)],
+        )
+
     def test_standalone_checker_upgrades_routed_cache_to_full(self):
         from citations import CitationChecker, Corpus
 

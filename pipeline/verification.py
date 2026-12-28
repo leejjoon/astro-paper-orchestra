@@ -39,7 +39,7 @@ def factcheck(work: Workspace, *, tex=None, sources=None, show=30):
     sources["text inside the figure PDFs"] = figure_pdf_text(work.figures)
     with open(tex_path, encoding="utf-8") as f:
         tex = f.read()
-    findings = check(tex, sources)
+    findings = check(tex, sources, detailed=True)
     artifacts = artifact_check(tex)
     out = osp.splitext(tex_path)[0] + "_factcheck.md"
     write_report(findings, tex_path, sources, out, artifacts)
@@ -47,10 +47,10 @@ def factcheck(work: Workspace, *, tex=None, sources=None, show=30):
         print(f"   LEFTOVER l.{x['line']:<5} {x['match']!r}: {x['context'][:90]}")
     print(
         f"{len(artifacts)} possible LLM leftovers; "
-        f"{len(findings)} numbers in {tex_path} are not in the sources."
+        f"{len(findings)} numbers in {tex_path} need review."
     )
     for x in findings[:show]:
-        print(f"   l.{x['line']:<5} {x['number']:>12}   {x['context'][:90]}")
+        print(f"   l.{x['line']:<5} {x['number']:>12}   {x['context'][:90]}  {x['review']}")
     if len(findings) > show:
         print(f"   ... ({len(findings) - show} more)")
     print(f"Report: {out}")

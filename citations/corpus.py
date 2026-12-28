@@ -6,7 +6,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-PROMPT_VERSION = "citecheck-v2"
+PROMPT_VERSION = "citecheck-v3"
 
 
 SUMMARY_PROMPT_VERSION = "summary-v1"

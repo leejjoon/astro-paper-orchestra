@@ -1,9 +1,9 @@
-"""List the numbers in a LaTeX draft that do not appear in the source materials.
+"""Flag missing values and conflicting signs or units in a LaTeX draft.
 
 This is a deterministic check, not an LLM review: every number in the .tex body is
 compared, by value, with every number in the sources (idea, experimental log, figure
 captions, and any extra files such as JSON reports). Numbers found nowhere are
-reported with their line and context, for a human to check. Small integers (0-10),
+reported with their line and context, for a human to check. Small bare integers (0-10),
 and numbers inside \\ref, \\cite, \\label, \\includegraphics options and similar
 commands are skipped.
 """
@@ -15,6 +15,24 @@ from typing import Dict, Iterable, List, Set, Tuple
 
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:[eE]([-+]?\d+))?(?![\d_])")
+# Match only a reciprocal second. In particular, ms⁻¹ is not m s⁻¹.
+_VELOCITY = re.compile(
+    r"(?<=\d)\s*(?P<length>[ck]?m)"
+    r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
+)
+_UNIT = re.compile(r"\s*([ck]?m/s(?![\w^⁻])|ppm\b|percent\b|%)", re.IGNORECASE)
+_CITATION = re.compile(r"\\(?:cite[tp]?|citealt|citealp|citeauthor|citeyear)\*?(?:\[[^\]]*\])*\{")
+
+
+def velocity_notation(text):
+    """Use the same spelling for comparison and for pdfLaTeX output."""
+    return _VELOCITY.sub(r" \g<length>/s", text)
+
+
+def _unwrap_units(text):
+    # Strip simple LaTeX unit wrappers before comparing the two inputs.
+    text = text.replace("s^{-1}", "s^-1")
+    return re.sub(r"\\(?:mathrm|text)\{([^{}]+)\}", r"\1", text)
 
 
 def _normalize_source(text: str) -> str:
@@ -62,28 +80,66 @@ def _numbers(text: str) -> Iterable[Tuple[float, str, int]]:
         yield value, m.group(0), m.start()
 
 
-def source_values(texts: Iterable[str]) -> Set[float]:
-    values: Set[float] = set()
+def _measurement(text, pos, literal):
+    match = _UNIT.match(text, pos + len(literal))
+    unit = match.group(1).lower().replace("percent", "%") if match else ""
+    # Do not interpret a range such as 10-20 as a negative measurement.
+    negative = pos > 0 and text[pos - 1] == "-" and (pos < 2 or text[pos - 2] not in "0123456789-/")
+    return negative, unit
+
+
+def _source_index(texts):
+    values = {}
     for t in texts:
-        for v, _, _ in _numbers(_normalize_source(t)):
-            values.add(round(v, 12))
+        raw = _unwrap_units(t).replace(r"\%", "%").replace(r"\,", " ")
+        text = _normalize_source(velocity_notation(raw))
+        for v, literal, pos in _numbers(text):
+            values.setdefault(round(v, 12), set()).add(_measurement(text, pos, literal))
     return values
 
 
-def check(tex: str, sources: Dict[str, str]) -> List[Dict]:
-    known = source_values(sources.values())
+def source_values(texts: Iterable[str]) -> Set[float]:
+    return set(_source_index(texts))
+
+
+def _conflict(known, negative, unit):
+    if not known:
+        return "Value absent from supplied materials"
+    # Compare signs within the matching unit. An unrelated occurrence of
+    # the same magnitude cannot supply the missing sign for this unit.
+    units = {u for _, u in known if u}
+    if unit and units and unit not in units:
+        return "Unit differs from " + ", ".join(sorted(units))
+    signs = {sign for sign, u in known if not unit or not units or u == unit}
+    if negative not in signs:
+        return "Sign differs from supplied materials"
+    return None
+
+
+def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
+    known = _source_index(sources.values())
     body = tex.split("\\begin{document}", 1)[-1].split("\\bibliography", 1)[0]
     offset_lines = tex[: len(tex) - len(tex.split("\\begin{document}", 1)[-1])].count("\n")
     findings = []
     for lineno, line in enumerate(body.splitlines(), start=offset_lines + 1):
-        norm = _normalize_tex(line)
+        norm = velocity_notation(_normalize_tex(_unwrap_units(line)))
+        cited = _CITATION.search(re.sub(r"(?<!\\)%.*", "", line))
         for value, literal, pos in _numbers(norm):
-            if value.is_integer() and 0 <= value <= 10:
+            negative, unit = _measurement(norm, pos, literal)
+            if not unit and value.is_integer() and 0 <= value <= 10:
                 continue
-            if round(value, 12) in known:
+            issue = _conflict(known.get(round(value, 12)), negative, unit)
+            if not issue:
                 continue
             context = norm[max(0, pos - 60): pos + 40].strip()
-            findings.append({"line": lineno, "number": literal, "context": re.sub(r"\s+", " ", context)})
+            row = {"line": lineno, "number": literal, "context": re.sub(r"\s+", " ", context)}
+            if detailed:
+                if negative:
+                    row["number"] = "-" + literal
+                row["review"] = issue
+                if cited:
+                    row["review"] += ". Citation on this line. Check ownership and run citecheck"
+            findings.append(row)
     return findings
 
 
@@ -144,19 +200,21 @@ def format_report(findings: List[Dict], tex_path: str, sources: Dict[str, str],
     lines = [
         f"# Fact check: {tex_path}",
         "",
-        "Numbers in the draft that do not appear (by value) in any source:",
+        "Numbers checked against the following materials",
         "",
         *[f"- {name}" for name in sources],
         "",
-        f"**{len(findings)} unsupported numbers.** Each one is either a fabrication, a "
-        "rounding or unit change, or a value derived from the sources (check it).",
+        (
+            f"**{len(findings)} numbers to review.** Check missing values, signs and units. "
+            "Literature values may be absent from the author's materials. Verify them against the cited paper."
+        ),
         "",
-        "| line | number | context |",
-        "|---|---|---|",
+        "| line | number | context | review |",
+        "|---|---|---|---|",
     ]
     for f in findings:
         ctx = f["context"].replace("|", "\\|")
-        lines.append(f"| {f['line']} | {f['number']} | {ctx} |")
+        lines.append(f"| {f['line']} | {f['number']} | {ctx} | {f.get('review', '')} |")
     lines += ["", f"## Possible LLM leftovers or repository references: {len(artifacts)}", "",
               "| line | match | context |", "|---|---|---|"]
     for f in artifacts:

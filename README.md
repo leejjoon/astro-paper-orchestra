@@ -187,6 +187,12 @@ python run_steps.py fulltexts --workdir work/paper1          # fetch the library
 python run_steps.py citecheck --workdir work/paper1 --mode full [--propose-fixes]
 python run_steps.py citefix   --workdir work/paper1 --apply <id> ...
 ```
+`factcheck` compares numbers with the supplied materials. It flags missing
+values, sign changes and conflicts between known units (m/s, cm/s, km/s,
+ppm and percent). It keeps findings on lines with citations visible for
+review. Check who measured each value and use `citecheck` for claims about
+other papers. A matching value can still refer to a different sample.
+
 `fulltexts` fetches full texts for every paper in the writer's library, publisher-direct
 (arXiv only for papers that exist only on arXiv), and writes `<workdir>/wanted_fulltexts.json`
 listing what is still missing. Open it with papertrail's inbox page
@@ -202,8 +208,10 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - Each citation gets a verdict (supported, names_only, partially_supported, not_supported,
   quote_not_found, no_fulltext, author_checked) with verbatim quotes. A script checks each quote
   against the paper's text.
-- Verdicts are cached per sentence and re-verified against the current index. `--fresh` re-reads
-  everything; `--report-only` rewrites the report from the last JSON.
+- Each prompt identifies the sentence to check and supplies its paragraph for context.
+  Verdicts are cached per sentence and re-verified against the current index. The first
+  run after the v3 prompt update reads citations again and may incur model charges.
+  Use `--fresh` to re-read everything or `--report-only` to regenerate the last report.
 - The report (`<draft>_citecheck.md`) ends with a "Supporting evidence" section. For each
   citation it gives the draft sentence and every quote with its section, paragraph id and page
   in the cited paper.
