@@ -30,6 +30,59 @@ class NumericalChecks(unittest.TestCase):
         self.assertEqual(finding["number"], "-7.3")
         self.assertIn("Unit", finding["review"])
 
+    def test_tex_minus_is_unary_across_math_and_spacing_commands(self):
+        for draft in (r"$-$7.3 m/s", r"$- 7.3\,\mathrm{m/s}$", r"${-}\,7.3$ m/s", "− 7.3 m/s"):
+            with self.subTest(draft=draft):
+                self.assertEqual(check(draft, {"log": "-7.3 m/s"}), [])
+                (finding,) = check(draft, {"log": "+7.3 m/s"}, detailed=True)
+                self.assertEqual(finding["number"], "-7.3")
+                self.assertIn("Sign", finding["issue"])
+        self.assertEqual(check(r"$12 - 18$ m/s", {"log": "12 to 18 m/s"}), [])
+        self.assertEqual(check(r"$12.3^{+0.4}_{-0.3}$", {"log": "12.3 +0.4/-0.3"}), [])
+        self.assertEqual(check("7.3 m/s and -5 ppm", {"log": "- 7.3 m/s\n- -5 ppm"}), [])
+
+    def test_velocity_units_across_tex_groups(self):
+        for value in (
+            r"7.3 km s$^{-1}$",
+            r"7.3~km\,s$^{-1}$",
+            r"7.3 ${\rm km\,s^{-1}}$",
+            r"$7.3\,\mathrm{km}\,\mathrm{s}^{-1}$",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(check(value, {"log": "7.3 km/s"}), [])
+                (finding,) = check(value, {"log": "7.3 m/s"}, detailed=True)
+                self.assertEqual(finding["issue"], "Unit differs from m/s")
+                (reverse,) = check("7.3 m/s", {"log": value}, detailed=True)
+                self.assertEqual(reverse["issue"], "Unit differs from km/s")
+
+    def test_markdown_value_and_unit_cells_stay_together(self):
+        sources = {
+            "log": (
+                "| Quantity | Method | Value | Unit |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Offset | Fit | -2.40 | km/s |\n"
+                "| Offset | Centroid | +2.40 | m s⁻¹ |\n"
+                "| Depth | Band A | 4 | ppm |\n"
+                "| Depth | Band B | 9 | % |\n"
+            )
+        }
+        self.assertEqual(check(r"-2.40 km/s, +2.40 m/s, 4 ppm and 9\%.", sources), [])
+        for draft, issue in (
+            ("2.40 km/s", "Sign"),
+            ("-2.40 m/s", "Sign"),
+            ("-2.40 cm/s", "Unit"),
+            (r"4\%", "Unit"),
+            ("9 ppm", "Unit"),
+        ):
+            with self.subTest(draft=draft):
+                (finding,) = check(draft, sources, detailed=True)
+                self.assertIn(issue, finding["issue"])
+
+    def test_table_notes_and_other_dimensions_are_not_velocity_units(self):
+        for cell in ("km/s for reference", "km/s²", "ms⁻¹", "km s⁻²"):
+            with self.subTest(cell=cell):
+                self.assertEqual(check("7.3 m/s", {"log": f"| 7.3 | {cell} |"}), [])
+
     def test_percent_and_ppm(self):
         for source, draft in [
             ("820 ppm", "820 percent"),

@@ -219,6 +219,29 @@ class OfflineWorkflow(unittest.TestCase):
             [s.replace(r"\citep{A}", r"⟦\citep{A}⟧") for s in (TEX, second)],
         )
 
+    def test_citation_targets_include_claims_on_both_sides_of_colons(self):
+        prompts = []
+
+        def capture(prompt):
+            prompts.append(prompt)
+            return model(prompt)
+
+        tex = (
+            r"\citet{A} identified two limitations: the solution drifts by 3 m/s "
+            "and the atlas ends at 900 nm. An unrelated observation follows. "
+            r"The atlas covers the visible range (see: \citealt{A})."
+        )
+        self.check_draft(tex, llm=capture, mode="full")
+        (prompt,) = prompts
+        self.assertEqual(
+            re.findall(r"^target sentence: (.*)$", prompt, re.M),
+            [
+                r"⟦\citet{A}⟧ identified two limitations: the solution drifts by 3 m/s "
+                "and the atlas ends at 900 nm.",
+                r"The atlas covers the visible range (see: ⟦\citealt{A}⟧).",
+            ],
+        )
+
     def test_standalone_checker_upgrades_routed_cache_to_full(self):
         from citations import CitationChecker, Corpus
 

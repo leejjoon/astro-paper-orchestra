@@ -216,7 +216,9 @@ starts with an author-approved selection and saved opening.
 
 `factcheck` compares numbers with the supplied materials. It flags missing
 values, sign changes and conflicts between known units (m/s, cm/s, km/s,
-ppm and percent). It keeps findings on lines with citations visible for
+ppm and percent). It recognizes adjacent value and unit cells in Markdown
+source tables and common LaTeX spellings such as `$-$7.3 km s$^{-1}$`.
+It keeps findings on lines with citations visible for
 review. Check who measured each value and use `citecheck` for claims about
 other papers. A matching value can still refer to a different sample.
 
@@ -235,7 +237,8 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - Each citation gets a verdict (supported, names_only, partially_supported, not_supported,
   quote_not_found, no_fulltext, author_checked) with verbatim quotes. A script checks each quote
   against the paper's text.
-- Each prompt identifies the sentence to check and supplies its paragraph for context.
+- Each prompt identifies the sentence to check, including any explanation
+  introduced by a colon, and supplies its paragraph for context.
   Verdicts are cached per sentence and re-verified against the current index. The first
   run after the v3 prompt update reads citations again and may incur model charges.
   Use `--fresh` to re-read everything or `--report-only` to regenerate the last report.

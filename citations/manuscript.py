@@ -13,9 +13,10 @@ _ABBREV = re.compile(
 
 def _sentences(text: str) -> list[tuple[int, int]]:
     """Sentence spans; avoids splitting after 'et al.', 'e.g.', 'Fig.' and the like."""
+    # Keep a colon and the claim it introduces in the same citation target.
     spans, start = [], 0
     for m in re.finditer(
-        r"[.!?:](?=\s+(?:[A-Za-z$(`]|\\item\b|\\begin\b|\\end\b|\\[A-Za-z]))|(?=\\item\b)", text
+        r"[.!?](?=\s+(?:[A-Za-z$(`]|\\item\b|\\begin\b|\\end\b|\\[A-Za-z]))|(?=\\item\b)", text
     ):
         if m.end() <= start or _ABBREV.search(text[max(0, m.start() - 8) : m.end()]):
             continue

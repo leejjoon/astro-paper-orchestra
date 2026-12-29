@@ -16,11 +16,18 @@ from typing import Dict, Iterable, List, Set, Tuple
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:[eE]([-+]?\d+))?(?![\d_])")
 # Match only a reciprocal second. In particular, ms⁻¹ is not m s⁻¹.
-_VELOCITY = re.compile(
-    r"(?<=\d)\s*(?P<length>[ck]?m)"
+_VELOCITY_UNIT = (
+    r"(?P<length>[ck]?m)"
     r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
 )
-_UNIT = re.compile(r"\s*([ck]?m/s(?![\w^⁻])|ppm\b|percent\b|%)", re.IGNORECASE)
+_VELOCITY = re.compile(r"(?<=\d)\s*" + _VELOCITY_UNIT)
+_FRACTION_UNIT = r"ppm\b|percent\b|%"
+_UNIT = re.compile(rf"[^\S\r\n]*([ck]?m/s(?![\w^⁻])|{_FRACTION_UNIT})", re.IGNORECASE)
+# Join a Markdown value to its next cell only if the entire cell is a known unit.
+_UNIT_CELL = re.compile(
+    rf"(?<=\d)[ \t]*\|[ \t]*(?=(?:{_VELOCITY_UNIT}|{_FRACTION_UNIT})[ \t]*(?:\||$))",
+    re.MULTILINE | re.IGNORECASE,
+)
 _CITATION = re.compile(r"\\(?:cite[tp]?|citealt|citealp|citeauthor|citeyear)\*?(?:\[[^\]]*\])*\{")
 
 
@@ -30,9 +37,12 @@ def velocity_notation(text):
 
 
 def _unwrap_units(text):
-    # Strip simple LaTeX unit wrappers before comparing the two inputs.
-    text = text.replace("s^{-1}", "s^-1")
-    return re.sub(r"\\(?:mathrm|text)\{([^{}]+)\}", r"\1", text)
+    # The exponent may be inside a unit group or outside it, e.g.
+    # \mathrm{km\,s^{-1}}, \mathrm{s}^{-1}, or km s$^{-1}$.
+    text = text.replace("−", "-").replace("{-}", "-")
+    text = text.replace("$^{-1}$", "^-1").replace("^{-1}", "^-1")
+    text = re.sub(r"\\(?:mathrm|text)\{([^{}]+)\}", r"\1", text)
+    return re.sub(r"\{\\rm\s+([^{}]+)\}", r"\1", text)
 
 
 def _normalize_source(text: str) -> str:
@@ -80,18 +90,32 @@ def _numbers(text: str) -> Iterable[Tuple[float, str, int]]:
         yield value, m.group(0), m.start()
 
 
+def _previous_nonblank(text, pos):
+    i = pos - 1
+    while i >= 0 and text[i].isspace() and text[i] not in "\r\n":
+        i -= 1
+    return i
+
+
 def _measurement(text, pos, literal):
     match = _UNIT.match(text, pos + len(literal))
     unit = match.group(1).lower().replace("percent", "%") if match else ""
-    # Do not interpret a range such as 10-20 as a negative measurement.
-    negative = pos > 0 and text[pos - 1] == "-" and (pos < 2 or text[pos - 2] not in "0123456789-/")
-    return negative, unit
+    # TeX math delimiters and spacing commands can leave blanks after a minus.
+    sign = _previous_nonblank(text, pos)
+    if sign < 0 or text[sign] != "-" or text.endswith("+/", 0, sign):
+        return False, unit
+    # Keep 12-18 and 12 - 18 positive without losing the sign in +0.4/-0.3.
+    before = sign - 1 if sign == pos - 1 else _previous_nonblank(text, sign)
+    return before < 0 or text[before] not in "0123456789-", unit
 
 
 def _source_index(texts):
     values = {}
     for t in texts:
-        raw = _unwrap_units(t).replace(r"\%", "%").replace(r"\,", " ")
+        # A Markdown list marker is separate from the sign of its first value.
+        raw = re.sub(r"(?m)^[ \t]*-[ \t]+", "", t)
+        raw = _unwrap_units(raw).replace(r"\%", "%").replace(r"\,", " ").replace("~", " ")
+        raw = _UNIT_CELL.sub(" ", raw.replace("$", " "))
         text = _normalize_source(velocity_notation(raw))
         for v, literal, pos in _numbers(text):
             values.setdefault(round(v, 12), set()).add(_measurement(text, pos, literal))
