@@ -22,10 +22,72 @@ PROPOSE = "methods.agents.literature_review_agent.call_gemini_with_contents"
 
 
 class EvidenceChecks(unittest.TestCase):
-    def review(self, text, source):
+    def review(self, text, source, role="result"):
         sentence = Sentence(text=text, kind="literature", evidence_ids=["ref-result"])
-        sources = {"ref-result": {"key": "Result", "role": "result", "text": source}}
+        sources = {"ref-result": {"key": "Result", "role": role, "text": source}}
         return evaluate(sentence, sources)[1]
+
+    def test_a_shared_object_does_not_establish_method_support(self):
+        claim = "Repeated lamp exposures trace spectrograph drift."
+        unrelated = "The lamp had a scatter of 3.6 m/s."
+        self.assertIn("relevance", " ".join(self.review(claim, unrelated)))
+        self.assertEqual(self.review(claim, "Lamp exposures reveal drift in the spectrograph."), [])
+
+    def test_qualification_must_apply_to_the_causal_claim(self):
+        source = "Pulsations may explain the apparent shift."
+        for claim in (
+            "Pulsations might occur and certainly caused the shift.",
+            "Pulsations caused the shift, but another source may contribute.",
+        ):
+            self.assertIn("uncertainty", " ".join(self.review(claim, source, "alternative")))
+        for claim in (
+            "Pulsations could have caused the shift.",
+            "Pulsations may be present and could explain the shift.",
+            "The cause of the shift could be pulsations.",
+        ):
+            self.assertEqual(self.review(claim, source, "alternative"), [])
+
+    def test_measurements_stay_with_their_samples(self):
+        source = "The depth was 143 ppm for the blue band and 291 ppm for the red band."
+        for claim in (
+            "The depth was 291 ppm for the blue band and 143 ppm for the red band.",
+            "The red band gave a depth of 143 ppm.",
+            "For the red band, the depth was 143 ppm.",
+        ):
+            self.assertIn("red band", " ".join(self.review(claim, source)))
+        self.assertEqual(self.review("The red band gave a depth of 291 ppm.", source), [])
+        self.assertEqual(
+            self.review("The red band gave 291 ppm and the blue band gave 143 ppm.", source), []
+        )
+
+    def test_sample_check_is_per_paper_and_allows_separate_passages(self):
+        sentence = Sentence(
+            text="The large aperture gave 35 ppm and the small aperture gave 48 ppm.",
+            kind="literature",
+            evidence_ids=["ref-a", "ref-b"],
+        )
+        sources = {
+            "ref-a": {"key": "One", "role": "result", "text": "Large aperture depth was 35 ppm."},
+            "ref-b": {"key": "One", "role": "result", "text": "Small aperture depth was 48 ppm."},
+        }
+        self.assertEqual(evaluate(sentence, sources)[1], [])
+        sources["ref-c"] = {
+            "key": "Two",
+            "role": "result",
+            "text": "Small aperture depth was 35 ppm and large aperture depth was 48 ppm.",
+        }
+        sentence.evidence_ids.append("ref-c")
+        issues = evaluate(sentence, sources)[1]
+        self.assertTrue(any("Two" in issue and "small aperture" in issue for issue in issues))
+
+    def test_transit_paraphrases_keep_direction_and_magnitude(self):
+        source = "Additional light reduces the observed transit depth."
+        self.assertEqual(self.review("Extra flux makes transits shallower.", source), [])
+        self.assertTrue(self.review("Extra flux makes transits deeper.", source))
+        self.assertTrue(self.review("Additional light halves the transit depth.", source))
+        claim = "Additional light reduces the observed transit depth by half."
+        self.assertTrue(self.review(claim, source))
+        self.assertEqual(self.review(claim, claim), [])
 
     def test_velocity_spellings_preserve_scale_sign_and_precision(self):
         for unit in ("m", "cm", "km"):

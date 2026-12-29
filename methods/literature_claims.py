@@ -14,6 +14,16 @@ NEGATIVE = re.compile(
     r"\b(cannot|can't|not|never|no|without|unable|insufficient|lack\w*)\b", re.IGNORECASE
 )
 UNCERTAIN = re.compile(r"\b(can|may|might|could|possible|potential\w*|suggest\w*)\b", re.IGNORECASE)
+CAUSAL = re.compile(r"\b(?:causes?|caused|explains?|explained|due to|responsible for)\b", re.I)
+CLAUSE = re.compile(r"(?<=[.!?;])\s+|\s+(?:and|but|whereas|yet|while)\s+", re.I)
+SAMPLE = re.compile(r"\b([a-z][\w-]*)\s+(aperture|band|sample|filter|epoch|channel)\b", re.I)
+FACTORS = {
+    "half": re.compile(
+        r"\b(?:halv(?:e[sd]?|ing)|(?:by|to) (?:exactly |about )?(?:one[- ])?half)\b", re.I
+    ),
+    "double": re.compile(r"\b(?:doubl(?:e[sd]|ing)|twice|twofold)\b", re.I),
+    "triple": re.compile(r"\b(?:tripl(?:e[sd]|ing)|thrice|threefold)\b", re.I),
+}
 COMMON_WORDS = {
     "this",
     "that",
@@ -102,6 +112,77 @@ def content_words(text):
     return set(re.findall(r"\w{4,}", text.casefold())) - COMMON_WORDS
 
 
+def relevance_issue(text, excerpt, *, literature):
+    """A single shared object can occur in papers about different processes."""
+    claim, source = content_words(text), content_words(excerpt)
+    if all(terms & {"transit", "transits"} for terms in (claim, source)):
+        # In transit photometry, extra light/flux dilutes the measured depth.
+        aliases = {"transits": "transit", "additional": "extra", "light": "flux"}
+        claim = {aliases.get(w, w) for w in claim}
+        source = {aliases.get(w, w) for w in source}
+        lower = {"reduces", "reduced", "decreases", "decreased", "shallower", "dilutes"}
+        higher = {"increases", "increased", "raises", "raised", "deeper"}
+        if (claim & lower and source & higher and not source & lower) or (
+            claim & higher and source & lower and not source & higher
+        ):
+            return "Check the direction of the transit depth change"
+    shared = claim & source
+    if not shared:
+        return "Check relevance. No shared content term"
+    if literature and len(shared) == 1 and len(claim) >= 3 and source - shared:
+        if not literals(text).intersection(literals(excerpt)):
+            return f"Check relevance. Only '{next(iter(shared))}' overlaps"
+    return None
+
+
+def sample_values(text):
+    """Pair one explicit sample with one value in either order within a clause."""
+    pairs = {}
+    for clause in CLAUSE.split(text):
+        # Keep "For the red band, ..." together. Separate comma-delimited
+        # comparisons only when there are several measurements.
+        parts = re.split(r",\s+", clause) if len(literals(clause)) > 1 else [clause]
+        for part in parts:
+            labels = {
+                (kind, name)
+                for name, kind in SAMPLE.findall(part.casefold())
+                if name not in {"the", "an", "each", "this", "that", "single", "same"}
+            }
+            values = literals(part)
+            if len(labels) == len(values) == 1:
+                pairs.setdefault(labels.pop(), set()).update(values)
+    return pairs
+
+
+def comparison_issues(text, excerpts, paper):
+    """Check associations within one paper, even when it supplies several passages."""
+    for factor, pattern in FACTORS.items():
+        if pattern.search(text) and not any(pattern.search(p) for p in excerpts):
+            yield f"{paper} lacks the stated factor ({factor})."
+    claimed = sample_values(text)
+    if not claimed:
+        return
+    reported = {}
+    for excerpt in excerpts:
+        for label, values in sample_values(excerpt).items():
+            reported.setdefault(label, set()).update(values)
+    for (kind, name), values in claimed.items():
+        if any(category == kind for category, _ in reported):
+            for value in sorted(values - reported.get((kind, name), set())):
+                yield f"{paper} does not link {value} to the {name} {kind}."
+
+
+def loses_uncertainty(text):
+    """A hedge in a different clause cannot qualify a definite causal assertion."""
+    if not UNCERTAIN.search(text):
+        return True
+    for clause in CLAUSE.split(text):
+        for part in re.split(r",\s+", clause):
+            if CAUSAL.search(part) and not UNCERTAIN.search(part):
+                return True
+    return False
+
+
 def negative_evidence(text, excerpt):
     """Keep a warning if the claim draws on a negated part of a longer passage."""
     if not NEGATIVE.search(excerpt):
@@ -141,7 +222,6 @@ def evaluate(sentence, sources):
     ):
         issues.append("Separate the author's work from the cited paper.")
     grouped = {}
-    words = content_words(text)
     for ref in ids:
         if ref not in sources:
             issues.append(f"Unknown or ineligible passage {ref}.")
@@ -151,14 +231,15 @@ def evaluate(sentence, sources):
         if (key is None) != (sentence.kind == "author"):
             issues.append(f"Wrong source type for {ref}. Separate author and literature claims.")
         excerpt = source["text"]
-        if not words.intersection(content_words(excerpt)):
-            issues.append(f"Check relevance. No shared content term with {ref}.")
+        problem = relevance_issue(text, excerpt, literature=bool(key))
+        if problem:
+            issues.append(f"{problem} with {ref}.")
         if key and negative_evidence(text, excerpt):
             issues.append(f"Check the negative statement in {ref}.")
         if (
             source["role"] == "alternative"
             and UNCERTAIN.search(excerpt)
-            and not UNCERTAIN.search(text)
+            and loses_uncertainty(text)
         ):
             issues.append(f"Preserve the uncertainty of the alternative in {ref}.")
         grouped.setdefault(key, []).append(source["text"])
@@ -167,6 +248,7 @@ def evaluate(sentence, sources):
         missing = literals(text) - set().union(*(literals(p) for p in excerpts))
         if missing:
             issues.append(f"{label} lacks these values or versions ({', '.join(sorted(missing))}).")
+        issues.extend(comparison_issues(text, excerpts, label))
     return [key for key in grouped if key], issues
 
 

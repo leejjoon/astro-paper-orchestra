@@ -97,6 +97,20 @@ The review preserves the proposed wording. Comparison and TeX output use
 slash notation for velocities such as `6.2 m s⁻¹` and `6.2 m/s`. Signs,
 written precision and scale still matter. Percent and ppm are distinct.
 
+When comparing samples, give each value its own short clause with an
+explicit label, such as “The red band gave 291 ppm and the blue band gave
+143 ppm.” The checker compares those pairs within each paper. It recognizes
+simple labels before aperture, band, sample, filter, epoch and channel.
+Multiple values in one clause, implied labels and more complex comparisons
+still need manual review.
+
+The checker also flags a stated factor such as “by half” when the source
+only gives the direction of a change. In transit photometry it recognizes
+common paraphrases about added light and shallower transits. A single
+shared term in an otherwise different passage can trigger a relevance
+warning. When proposing an alternative explanation, keep the uncertainty
+in the clause that describes the cause.
+
 For longer excerpts the validator compares the claim's words and values
 with the affirmative and negative statements separately. For example,
 “No outlying epochs were removed” need not qualify a separate measurement.
