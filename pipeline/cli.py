@@ -25,8 +25,9 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
     summaries   prepare optional paper notes for the writer
     write       -> latex_writeup/raw_draft_paper.tex (+ compiled raw_draft_paper.pdf)
     refine      -> refine/round_N/ (reviewer feedback, revised .tex and .pdf)
-    factcheck   list numbers in a draft that are not in the materials
+    factcheck   flag missing values and conflicts in signs or units
     citecheck   check every citation against the cited paper's full text (papertrail corpus)
+    review-draft  review measurements, citations and missing evidence together offline
     citefix     apply proposed citation fixes by id
     status      show what has been done and where the files are
 
@@ -43,6 +44,7 @@ Examples:
     python run_steps.py write --workdir work/paper1
     python run_steps.py refine --workdir work/paper1 --rounds 1
     python run_steps.py factcheck --workdir work/paper1
+    python run_steps.py review-draft --workdir work/paper1
     python run_steps.py status --workdir work/paper1
 
 Every model step (outline, literature, plotting, write, refine, summaries, citecheck) writes
@@ -63,7 +65,7 @@ Models are stored in <workdir>/config.json (set them at `init`, edit the file, o
 import argparse
 import sys
 
-from . import drafting, figures, refinement, review, verification
+from . import draft_review, drafting, figures, refinement, review, verification
 from .figures import load_figures_info
 from .runner import run_step
 from .workspace import (
@@ -187,10 +189,15 @@ def parser():
     sp.add_argument("--from-tex", help="Refine this .tex instead of the latest result.")
     sp.add_argument("--review-model", help="Model for the reviews in this run (overrides review_model).")
 
-    sp = add("factcheck", verification.factcheck, "List unsupported numbers in a draft.", model=False)
+    sp = add("factcheck", verification.factcheck, "Flag missing values and sign or unit conflicts.", model=False)
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
     sp.add_argument("--sources", nargs="*", help="Extra source files (e.g. current JSON reports).")
     sp.add_argument("--show", type=int, default=30, help="How many findings to print.")
+
+    sp = add("review-draft", draft_review.review, "Review the draft and saved evidence offline.", model=False)
+    sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
+    sp.add_argument("--sources", nargs="*", help="Extra numerical sources, as for factcheck.")
+    sp.add_argument("--cite-report", help="Saved citecheck JSON (default: beside the draft).")
 
     sp = add(
         "summaries", verification.summaries, "Claim-free summaries of the library papers (full read each)."

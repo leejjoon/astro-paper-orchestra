@@ -185,8 +185,49 @@ from the author's measured velocity and software version.
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text
 python run_steps.py fulltexts --workdir work/paper1          # fetch the library's full texts; list the rest
 python run_steps.py citecheck --workdir work/paper1 --mode full [--propose-fixes]
+python run_steps.py review-draft --workdir work/paper1       # offline review before editing
 python run_steps.py citefix   --workdir work/paper1 --apply <id> ...
 ```
+
+Start with `review-draft` for an **offline evidence review**. It writes
+`<draft>_review.md` and `<draft>_review.json` beside the latest draft. It
+reruns the numerical check and reads saved citation results. It makes no
+model calls, publishes nothing and leaves the manuscript untouched. Previous
+reviews go into the workspace history. Run it again after edits.
+
+- **Measurements** lists discrepancies against the author materials. Check
+  the source of each value, particularly on lines that also cite a paper.
+- **Literature claims** pairs each citation with its sentence, reading-list
+  policy and author note when available. Inspect the verdict, explanation
+  and verified quotations. Author confirmations appear separately.
+- **Missing evidence and permissions** highlights absent required papers,
+  citations outside the selection and gaps in opening review. The report
+  includes the original author records and paper passages only while the
+  reviewed opening and inputs still match.
+
+Use `--tex path/to/draft.tex` to pick a draft, `--sources` for extra numerical
+records or `--cite-report path/to/report.json` for a labeled check. A missing,
+partial or outdated citation report leaves unmatched citations incomplete.
+The offline review checks saved evidence against the draft and bibliography
+without rereading the corpus.
+For papers without an ADS identifier or DOI, it compares the individual
+BibTeX entry with the one recorded by `citecheck`. Reformatting that entry
+can invalidate the comparison. Older reports without this record leave
+those citations incomplete. If a key now refers to a different paper,
+review its author confirmation before rerunning `citecheck`.
+Use `citecheck --mode full --no-publish` to
+check the papers without publishing, then run `review-draft` again.
+The [worked example](design/literature-claims.md#run-the-example-offline)
+starts with an author-approved selection and saved opening.
+
+`factcheck` compares numbers with the supplied materials. It flags missing
+values, sign changes and conflicts between known units (m/s, cm/s, km/s,
+ppm and percent). It recognizes adjacent value and unit cells in Markdown
+source tables and common LaTeX spellings such as `$-$7.3 km s$^{-1}$`.
+It keeps findings on lines with citations visible for
+review. Check who measured each value and use `citecheck` for claims about
+other papers. A matching value can still refer to a different sample.
+
 `fulltexts` fetches full texts for every paper in the writer's library, publisher-direct
 (arXiv only for papers that exist only on arXiv), and writes `<workdir>/wanted_fulltexts.json`
 listing what is still missing. Open it with papertrail's inbox page
@@ -202,8 +243,11 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - Each citation gets a verdict (supported, names_only, partially_supported, not_supported,
   quote_not_found, no_fulltext, author_checked) with verbatim quotes. A script checks each quote
   against the paper's text.
-- Verdicts are cached per sentence and re-verified against the current index. `--fresh` re-reads
-  everything; `--report-only` rewrites the report from the last JSON.
+- Each prompt identifies the sentence to check, including any explanation
+  introduced by a colon, and supplies its paragraph for context.
+  Verdicts are cached per sentence and re-verified against the current index. The first
+  run after the v3 prompt update reads citations again and may incur model charges.
+  Use `--fresh` to re-read everything or `--report-only` to regenerate the last report.
 - The report (`<draft>_citecheck.md`) ends with a "Supporting evidence" section. For each
   citation it gives the draft sentence and every quote with its section, paragraph id and page
   in the cited paper.

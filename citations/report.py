@@ -22,6 +22,7 @@ class CheckResult:
     model: str
     mode: str
     stats: Stats
+    prompt_version: str | None = PROMPT_VERSION
 
     def write_report(
         self, path, *, tex_path="draft.tex", published=None, fixes=None, base_url="http://127.0.0.1:8000"
@@ -38,6 +39,7 @@ class CheckResult:
             self.mode,
             self.stats,
             fixes,
+            prompt_version=self.prompt_version,
         )
 
 
@@ -112,13 +114,15 @@ def write_report(
     mode: str,
     stats: Stats,
     fixes: list[dict] | None = None,
+    *,
+    prompt_version: str | None = PROMPT_VERSION,
 ):
     with open(out_json, "w") as f:
         json.dump(
             {
                 "tex": tex_path,
                 "model": model,
-                "prompt_version": PROMPT_VERSION,
+                "prompt_version": prompt_version,
                 "mode": mode,
                 "stats": {
                     "calls": stats.calls,
@@ -135,7 +139,10 @@ def write_report(
         )
     counts = {v: sum(r["verdict"] == v for r in rows) for v in ORDER}
     reads = {k: sum(r.get("read") == k for r in rows) for k in ("full", "routed", "routed→full")}
-    cell = lambda s: (s or "").replace("|", "\\|").replace("\n", " ")
+
+    def cell(s):
+        return (s or "").replace("|", "\\|").replace("\n", " ")
+
     L = [
         f"# Citation check: {os.path.basename(tex_path)}",
         "",
@@ -218,7 +225,9 @@ def rewrite_report(path, tex_path, tex, corpus, base_url, model, mode):
     for field in ("calls", "prompt_chars", "seconds"):
         if field in saved:
             setattr(stats, field, saved[field])
-    result = CheckResult(rows, prev.get("model", model), prev.get("mode", mode), stats)
+    result = CheckResult(
+        rows, prev.get("model", model), prev.get("mode", mode), stats, prev.get("prompt_version")
+    )
     result.write_report(
         path.with_suffix(".md"),
         tex_path=tex_path,

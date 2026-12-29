@@ -126,6 +126,49 @@ class LiteratureClaimTests(unittest.TestCase):
                 ]
             )
 
+    def draft_review(self):
+        main(["review-draft", "--workdir", self.work.root, "--tex", str(self.template)])
+        return read_json(self.template.with_name("template_review.json"))
+
+    def test_draft_review_checks_opening_and_live_selection(self):
+        self.replay()
+        data = self.draft_review()
+        self.assertEqual(len(data["opening"]), 7)
+        self.assertEqual(data["opening"][1]["passages"][0]["id"], "ref-drift")
+        self.assertEqual(data["citations"][0]["policy"], "must_cite")
+        self.assertIn("method only", data["citations"][0]["authors_note"])
+        self.assertEqual(data["counts"]["incomplete"], len(data["citations"]))
+        self.template.write_text(self.template.read_text().replace("{Calibration}", "{Other}"))
+        data = self.draft_review()
+        self.assertFalse(data["opening"])
+        problems = " ".join(data["gaps"])
+        self.assertIn("Opening changed", problems)
+        self.assertIn("Other is outside", problems)
+        self.assertIn("Calibration is required", problems)
+
+    def test_replacing_opening_reference_with_same_key_withholds_evidence(self):
+        self.replay()
+        bib = self.work.library_bib()
+        for replacement in ("Unrelated work", "Unrelated work}, doi={10.1234/new"):
+            with self.subTest(replacement=replacement):
+                self.bib.write_text(bib.replace("Nightly wavelength calibration", replacement))
+                data = self.draft_review()
+                self.assertFalse(data["opening"])
+                self.assertIn("Calibration differs", " ".join(data["gaps"]))
+                for row in data["citations"]:
+                    if row["key"] == "Calibration":
+                        self.assertIsNone(row["authors_note"])
+                        self.assertIsNone(row["title"])
+                    else:
+                        self.assertTrue(row["title"])
+
+    def test_draft_review_does_not_reuse_stale_author_passages(self):
+        self.replay()
+        Path(self.work.log).write_text("The experiment was repeated.")
+        data = self.draft_review()
+        self.assertFalse(data["opening"])
+        self.assertIn("Opening evidence changed", " ".join(data["gaps"]))
+
     def test_method_only_and_source_coordinates(self):
         self.assertEqual(self.replay(), 0)
         report = read_json(self.report)
@@ -168,6 +211,10 @@ class LiteratureClaimTests(unittest.TestCase):
         issues = " ".join(review["claims"][1]["issues"])
         for term in ("Calibration", "+6.2m/s", "v3.4.1"):
             self.assertIn(term, issues)
+        combined = self.draft_review()
+        self.assertFalse(combined["opening"])
+        self.assertIn("Withheld proposal", " ".join(combined["gaps"]))
+        self.assertIn("v3.4.1", " ".join(combined["gaps"]))
         with self.assertRaisesRegex(WorkspaceError, "current selection"):
             drafting.write(self.work)
 

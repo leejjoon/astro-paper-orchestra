@@ -21,6 +21,8 @@ python run_steps.py research --workdir "$work" --mode library-only
 cat "$work/literature_agent_output/reading_list.md"
 python run_steps.py literature --workdir "$work" --claims "$example/claims.json" --no-compile
 cat "$work/literature_agent_output/literature_claims.md"
+python run_steps.py review-draft --workdir "$work" --tex "$work/latex_writeup/template.tex"
+cat "$work/latex_writeup/template_review.md"
 ```
 
 Read the calibration sentence in `latex_writeup/template.tex`. It cites
@@ -30,6 +32,12 @@ Related Work discusses the limitation of the calibration, the possibility
 of starspots and the difficulty of distinguishing the two explanations.
 The bibliography in `latex_writeup/references.bib` comes from the reviewed
 library and includes eligible papers available for later sections.
+
+The combined review shows seven opening claims with their sources. It
+marks the four citations incomplete because this example has no saved
+full-text check. Review the permission and note for each paper alongside
+the cited passages. An approved paper may still support only part of a
+sentence.
 
 ## Use your own passages
 

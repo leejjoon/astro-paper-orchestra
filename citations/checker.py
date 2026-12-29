@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .bibliography import bib_bibcodes, corpus_doc_id
+from .bibliography import bib_identities, corpus_doc_id
 from .corpus import PROMPT_VERSION, Corpus
 from .evidence import GOOD, annotate_evidence, reverify, verify
 from .manuscript import cite_occurrences, probe_text
@@ -40,10 +40,17 @@ RESULT_SCHEMA = """{"claim_id": "...", "attributed_claim": "...", "verdict": "..
 
 
 def _claims_block(items: list[dict]) -> str:
-    return "\n\n".join(
+    instructions = (
+        "Return exactly one entry per claim_id. Copy each ID verbatim, without suffixes. "
+        "For each ID, assess only the citation marked ⟦ ⟧ in its target sentence. "
+        "Use the paragraph to resolve references. Other sentences and citations "
+        "in it do not add claims to this ID."
+    )
+    return instructions + "\n\n" + "\n\n".join(
         f"claim_id: {o['claim_id']}\ncitation key: {o['key']} (the cited paper)\n"
         f"section of the draft: {o['section']}\n"
-        f"paragraph (the citation being checked is inside ⟦ ⟧):\n{o['paragraph']}"
+        f"target sentence: {o['sentence']}\n"
+        f"paragraph for context only:\n{o['paragraph']}"
         for o in items
     )
 
@@ -243,13 +250,16 @@ class CitationChecker:
             probe = probe_text(sentence_filter)
             claims = [o for o in claims if probe in probe_text(o["sentence"])]
 
-        bibcodes = bib_bibcodes(bib_text)
+        identities = bib_identities(bib_text)
         by_doc = {}
         rows = []
         for claim in claims:
-            bib = claim.get("bibcode") or bibcodes.get(claim["key"])
+            identity = identities.get(claim["key"])
+            bib = claim.get("bibcode") or (identity.bibcode if identity else None)
             doc_id = corpus_doc_id(bib)
             claim = {**claim, "bibcode": bib, "doc_id": doc_id}
+            if identity and identity.entry_hash:
+                claim["entry_hash"] = identity.entry_hash
             if not doc_id or not self.corpus.has(doc_id):
                 rows.append(_missing_paper(claim, author_checked or {}))
                 continue

@@ -84,6 +84,113 @@ class OfflineWorkflow(unittest.TestCase):
     def check_draft(self, tex=TEX, llm=model, **opts):
         return citecheck.run(tex, BIB, str(self.root), "test", str(self.cache), llm, **opts)
 
+    def review_inputs(self, tex, *, bib=BIB + "\n@article{B, doi={10.1234/other}}", **opts):
+        from citations import CitationChecker, Corpus
+
+        self.init()
+        draft = self.work / "latex_writeup/raw_draft_paper.tex"
+        draft.write_text(tex)
+        draft.with_name("references.bib").write_text(bib)
+        with Corpus(self.root) as corpus:
+            checker = CitationChecker(corpus, model, "test", self.cache)
+            result = checker.check(tex, draft.with_name("references.bib").read_text(), **opts)
+        report = draft.with_name("raw_draft_paper_citecheck.md")
+        result.write_report(report, tex_path=draft)
+        return draft, report.with_suffix(".json")
+
+    def review_output(self, *args):
+        self.cli("review-draft", *args)
+        path = self.work / "latex_writeup/raw_draft_paper_review.json"
+        return json.loads(path.read_text()), path.with_suffix(".md").read_text()
+
+    def test_review_combines_measurements_and_evidence_offline(self):
+        text = "We measured 52 spectra. " + TEX + "\n" + r"More spectra \citep{A,B}."
+        draft, report = self.review_inputs(text)
+        original = report.read_bytes()
+        data, md = self.review_output()
+        self.assertEqual(data["measurements"][0]["citation_keys"], ["A"])
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertEqual([r["verdict"] for r in data["citations"]], ["supported"] * 2 + ["no_fulltext"])
+        self.assertIn(QUOTE, md)
+        self.assertIn("confirm ownership", md)
+        self.assertEqual(report.read_bytes(), original)
+        self.assertEqual(draft.read_text(), text)
+        extra = self.root / "more.md"
+        extra.write_text("52 spectra")
+        self.assertFalse(self.review_output("--sources", extra)[0]["measurements"])
+
+    def test_review_partial_and_stale_reports(self):
+        text = TEX + r" Other spectra \citep{B}."
+        draft, report = self.review_inputs(text, keys=["A"])
+        saved = self.root / "subset.json"
+        report.rename(saved)
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 2)
+        data, _ = self.review_output("--cite-report", saved)
+        self.assertEqual(data["counts"]["supported"], 1)
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        saved.rename(report)
+        draft.write_text(text.replace("visible", "infrared"))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 2)
+        self.assertNotIn(QUOTE, md)
+        draft.write_text(text)
+        draft.with_name("references.bib").write_text(BIB.replace("/atlas", "/new"))
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 2)
+
+    def test_review_separates_paper_hints_and_missing_quotes(self):
+        _, report = self.review_inputs(r"The atlas has 42 spectra \citep{A}.")
+        data, md = self.review_output()
+        self.assertFalse(data["measurements"])
+        self.assertEqual(data["counts"]["review"], 1)
+        self.assertIn("Numbers absent from the paper", md)
+        content = json.loads(report.read_text())
+        content["rows"][0]["evidence"][0]["quote_ok"] = False
+        report.write_text(json.dumps(content))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertNotIn(QUOTE, md)
+
+    def test_review_keeps_author_confirmation_separate(self):
+        notes = {"B": "Checked the printed atlas."}
+        self.review_inputs(r"The atlas \citep{B}.", author_checked=notes)
+        path = self.work / "citecheck_author_checked.json"
+        path.write_text(json.dumps(notes))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["author_checked"], 1)
+        self.assertEqual(data["counts"]["supported"], 0)
+        self.assertIn(notes["B"], md)
+        path.write_text("{}")
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
+
+    def test_author_confirmation_requires_same_unidentified_entry(self):
+        notes = {"B": "Checked the printed atlas."}
+        bib = BIB + "\n@book{B, title={Printed atlas}, year={2018}}"
+        draft, report = self.review_inputs(r"The atlas \citep{B}.", bib=bib, author_checked=notes)
+        (self.work / "citecheck_author_checked.json").write_text(json.dumps(notes))
+        refs = draft.with_name("references.bib")
+        refs.write_text(bib.replace("/atlas", "/new"))
+        self.assertEqual(self.review_output()[0]["counts"]["author_checked"], 1)
+        refs.write_text(bib.replace("Printed atlas", "Another book"))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertNotIn(notes["B"], md)
+        refs.write_text(bib)
+        legacy = json.loads(report.read_text())
+        legacy["rows"][0].pop("entry_hash", None)
+        report.write_text(json.dumps(legacy))
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
+
+    def test_review_does_not_upgrade_old_verdict_on_report_rewrite(self):
+        _, report = self.review_inputs(TEX)
+        content = json.loads(report.read_text())
+        content["prompt_version"] = "old-prompt"
+        report.write_text(json.dumps(content))
+        self.cli("citecheck", "--corpus", self.root, "--report-only")
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertIn("prompt changed", md)
+        self.assertNotIn(QUOTE, md)
+
     def test_full_read_cache_and_report(self):
         rows = self.check_draft(mode="full")
         self.assertEqual(rows[0]["verdict"], "supported")
@@ -114,6 +221,59 @@ class OfflineWorkflow(unittest.TestCase):
             entry["explanation"] = "ambiguous"
         self.cache.write_text(json.dumps(old))
         self.assertEqual([r["explanation"] for r in self.check_draft(tex)], ["0", "1"])
+
+    def test_repeated_paper_has_distinct_sentence_targets(self):
+        prompts = []
+
+        def capture(prompt):
+            prompts.append(prompt)
+            return model(prompt)
+
+        second = r"They also cover the infrared \citep{A}."
+        self.check_draft(TEX + "\n" + second, llm=capture, mode="full")
+        (prompt,) = prompts
+        self.assertEqual(
+            re.findall(r"^target sentence: (.*)$", prompt, re.M),
+            [s.replace(r"\citep{A}", r"⟦\citep{A}⟧") for s in (TEX, second)],
+        )
+
+    def test_citation_targets_include_claims_on_both_sides_of_colons(self):
+        prompts = []
+
+        def capture(prompt):
+            prompts.append(prompt)
+            return model(prompt)
+
+        tex = (
+            r"\citet{A} identified two limitations: the solution drifts by 3 m/s "
+            "and the atlas ends at 900 nm. An unrelated observation follows. "
+            r"The atlas covers the visible range (see: \citealt{A})."
+        )
+        self.check_draft(tex, llm=capture, mode="full")
+        (prompt,) = prompts
+        self.assertEqual(
+            re.findall(r"^target sentence: (.*)$", prompt, re.M),
+            [
+                r"⟦\citet{A}⟧ identified two limitations: the solution drifts by 3 m/s "
+                "and the atlas ends at 900 nm.",
+                r"The atlas covers the visible range (see: ⟦\citealt{A}⟧).",
+            ],
+        )
+
+    def test_wrapped_group_cannot_drop_negation_from_citation_target(self):
+        prompts = []
+
+        def capture(prompt):
+            prompts.append(prompt)
+            return model(prompt)
+
+        tex = "Prior sentence.\n\\citet{A,\n        B} did not detect drift. Other work follows."
+        rows = self.check_draft(tex, llm=capture, mode="full")
+        target = r"⟦\citet{A, B}⟧ did not detect drift."
+        self.assertEqual(re.findall(r"^target sentence: (.*)$", prompts[0], re.M), [target])
+        self.assertEqual({row["sentence"] for row in rows}, {target})
+        self.assertEqual({row["line"] for row in rows}, {2})
+        self.assertEqual({row["cite"] for row in rows}, {"\\citet{A,\n        B}"})
 
     def test_standalone_checker_upgrades_routed_cache_to_full(self):
         from citations import CitationChecker, Corpus
