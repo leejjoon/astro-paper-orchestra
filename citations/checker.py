@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .bibliography import bib_bibcodes, corpus_doc_id
+from .bibliography import bib_identities, corpus_doc_id
 from .corpus import PROMPT_VERSION, Corpus
 from .evidence import GOOD, annotate_evidence, reverify, verify
 from .manuscript import cite_occurrences, probe_text
@@ -250,13 +250,16 @@ class CitationChecker:
             probe = probe_text(sentence_filter)
             claims = [o for o in claims if probe in probe_text(o["sentence"])]
 
-        bibcodes = bib_bibcodes(bib_text)
+        identities = bib_identities(bib_text)
         by_doc = {}
         rows = []
         for claim in claims:
-            bib = claim.get("bibcode") or bibcodes.get(claim["key"])
+            identity = identities.get(claim["key"])
+            bib = claim.get("bibcode") or (identity.bibcode if identity else None)
             doc_id = corpus_doc_id(bib)
             claim = {**claim, "bibcode": bib, "doc_id": doc_id}
+            if identity and identity.entry_hash:
+                claim["entry_hash"] = identity.entry_hash
             if not doc_id or not self.corpus.has(doc_id):
                 rows.append(_missing_paper(claim, author_checked or {}))
                 continue

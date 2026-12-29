@@ -4,7 +4,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from citations.bibliography import bib_bibcodes, corpus_doc_id
+from citations.bibliography import bib_identities, corpus_doc_id
 from citations.corpus import PROMPT_VERSION
 from citations.evidence import GOOD
 from citations.manuscript import cite_occurrences
@@ -26,7 +26,7 @@ def _read(path):
     return data
 
 
-def _opening(work, path, allowed, gaps):
+def _opening(work, path, allowed, changed, gaps):
     """Only show links for an intact opening with the current selection and sources."""
     from .research import handoff_id, passage_file
 
@@ -52,6 +52,12 @@ def _opening(work, path, allowed, gaps):
         ):
             raise WorkspaceError("Opening evidence changed. Rerun literature with the reviewed claims.")
         drafting.check_opening(work, path)
+        if any(
+            report["passages"][ref]["key"] in changed
+            for claim in report["claims"]
+            for ref in claim["evidence_ids"]
+        ):
+            raise WorkspaceError("Opening references changed. Check the draft bibliography before using the passages.")
     except (WorkspaceError, OSError, ValueError) as exc:
         gaps.append(str(exc))
         return []
@@ -85,7 +91,13 @@ def _library(work, path, occurrences, gaps):
             for key, entry in allowed.items():
                 if entry["policy"] == "must_cite" and key not in used:
                     gaps.append(f"{key} is required. Find a supported claim or revise the policy.")
-    return allowed, _opening(work, path, allowed, gaps)
+    bib = path.with_name("references.bib")
+    if not bib.exists():
+        bib = Path(work.lit_dir) / "references.bib"
+    identities = bib_identities(bib.read_text()) if bib.is_file() else {}
+    selected = bib_identities(work.library_bib()) if allowed is not None else {}
+    changed = {key for key in allowed or {} if key not in identities or identities[key] != selected.get(key)}
+    return allowed, identities, changed
 
 
 def _saved_rows(path, gaps):
@@ -145,24 +157,22 @@ def _apply_verdict(result, item, rows, author_notes):
     )
 
 
-def _citations(work, path, occurrences, report_path, allowed, gaps):
+def _citations(work, occurrences, report_path, allowed, identities, changed, gaps):
     if not occurrences:
         return []
     saved = _saved_rows(report_path, gaps)
     author_notes = verification._author_checked(work)
-    bib = path.with_name("references.bib")
-    if not bib.exists():
-        bib = Path(work.lit_dir) / "references.bib"
-    ids = bib_bibcodes(bib.read_text()) if bib.is_file() else {}
-    selected = bib_bibcodes(work.library_bib()) if allowed is not None else {}
     results = []
     for item in occurrences:
         key = item["key"]
-        doc = corpus_doc_id(ids.get(key))
-        entry = (allowed or {}).get(key, {})
+        identity = identities.get(key)
+        if identity and identity.entry_hash:
+            # Include the fallback identity in the exact saved-row comparison.
+            item = {**item, "entry_hash": identity.entry_hash}
+        entry = {} if key in changed else (allowed or {}).get(key, {})
         result = {
             **{k: item[k] for k in ("line", "key", "claim_id", "sentence", "section")},
-            "doc_id": doc,
+            "doc_id": corpus_doc_id(identity.bibcode) if identity else None,
             "policy": entry.get("policy"),
             "title": entry.get("title"),
             "authors_note": entry.get("authors_note"),
@@ -172,10 +182,10 @@ def _citations(work, path, occurrences, report_path, allowed, gaps):
             "numbers_not_in_paper": [],
         }
         rows = saved.get(item["claim_id"], [])
-        if entry and ids.get(key) != selected.get(key):
-            gaps.append(f"Line {item['line']} · {key} differs from the approved bibliography.")
-        elif key not in ids:
+        if not identity:
             gaps.append(f"Line {item['line']} · {key} is missing from references.bib.")
+        elif key in changed:
+            gaps.append(f"Line {item['line']} · {key} differs from the approved bibliography.")
         elif len(rows) > 1:
             result["explanation"] = "Multiple saved verdicts have this claim ID."
         elif not rows and saved:
@@ -314,8 +324,9 @@ def review(work, *, tex=None, sources=None, cite_report=None):
         require(report_path, "Supply an existing citecheck JSON report.")
     gaps = []
     occurrences = cite_occurrences(text)
-    allowed, opening = _library(work, path, occurrences, gaps)
-    citations = _citations(work, path, occurrences, report_path, allowed, gaps)
+    allowed, identities, changed = _library(work, path, occurrences, gaps)
+    opening = _opening(work, path, allowed, changed, gaps)
+    citations = _citations(work, occurrences, report_path, allowed, identities, changed, gaps)
     by_line = defaultdict(list)
     for row in citations:
         row["status"] = _status(row)

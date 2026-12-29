@@ -36,10 +36,27 @@ def velocity_notation(text):
     return _VELOCITY.sub(r" \g<length>/s", text)
 
 
+def _normalize_signs(text):
+    # Preserve explicit unary signs before discarding TeX groups and spacing.
+    # A spaced hyphen in prose ("Run A - 7.3") and an en dash are separators.
+    def math_sign(match):
+        # Match paired delimiters so a closing math shift in "$A$ - 7" cannot
+        # turn the separator into a sign. "$-$7" puts only the sign in math.
+        body = match.group(1).strip()
+        if body in ("-", "−"):
+            return " −"
+        return "$−" + body[1:] + "$" if body.startswith("-") else match.group()
+
+    text = text.replace("–", " ").replace("{-}", "−").replace("{−}", "−")
+    text = re.sub(r"(?<!\\)\$([^$\n]*)\$", math_sign, text)
+    text = re.sub(r"(?m)(^|[({\[=:/|])[ \t]*-(?=[ \t\\~])", r"\1−", text)
+    return re.sub(r"−(?:[^\S\r\n]|\\[,!]|~)*(?=\d)", "-", text)
+
+
 def _unwrap_units(text):
     # The exponent may be inside a unit group or outside it, e.g.
     # \mathrm{km\,s^{-1}}, \mathrm{s}^{-1}, or km s$^{-1}$.
-    text = text.replace("−", "-").replace("{-}", "-")
+    text = text.replace("−", "-")
     text = text.replace("$^{-1}$", "^-1").replace("^{-1}", "^-1")
     text = re.sub(r"\\(?:mathrm|text)\{([^{}]+)\}", r"\1", text)
     return re.sub(r"\{\\rm\s+([^{}]+)\}", r"\1", text)
@@ -62,7 +79,6 @@ def _normalize_source(text: str) -> str:
 
 def _normalize_tex(text: str) -> str:
     text = re.sub(r"(?<!\\)%.*", "", text)  # comments
-    text = text.replace("\u2212", "-").replace("\u2013", "-")
     # drop commands whose arguments are not prose numbers
     text = re.sub(r"\\uat\{[^}]*\}\{[^}]*\}", " ", text)
     text = re.sub(r"\\(ref|eqref|cite[tp]?|citealt|citeyear|label|url|href|bibliography\w*|uat|"
@@ -90,23 +106,14 @@ def _numbers(text: str) -> Iterable[Tuple[float, str, int]]:
         yield value, m.group(0), m.start()
 
 
-def _previous_nonblank(text, pos):
-    i = pos - 1
-    while i >= 0 and text[i].isspace() and text[i] not in "\r\n":
-        i -= 1
-    return i
-
-
 def _measurement(text, pos, literal):
     match = _UNIT.match(text, pos + len(literal))
     unit = match.group(1).lower().replace("percent", "%") if match else ""
-    # TeX math delimiters and spacing commands can leave blanks after a minus.
-    sign = _previous_nonblank(text, pos)
+    sign = pos - 1
     if sign < 0 or text[sign] != "-" or text.endswith("+/", 0, sign):
         return False, unit
-    # Keep 12-18 and 12 - 18 positive without losing the sign in +0.4/-0.3.
-    before = sign - 1 if sign == pos - 1 else _previous_nonblank(text, sign)
-    return before < 0 or text[before] not in "0123456789-", unit
+    # Exclude ranges and identifiers such as 12-18 and Kepler-452.
+    return sign == 0 or (not text[sign - 1].isalnum() and text[sign - 1] != "-"), unit
 
 
 def _source_index(texts):
@@ -114,7 +121,7 @@ def _source_index(texts):
     for t in texts:
         # A Markdown list marker is separate from the sign of its first value.
         raw = re.sub(r"(?m)^[ \t]*-[ \t]+", "", t)
-        raw = _unwrap_units(raw).replace(r"\%", "%").replace(r"\,", " ").replace("~", " ")
+        raw = _unwrap_units(_normalize_signs(raw)).replace(r"\%", "%").replace(r"\,", " ").replace("~", " ")
         raw = _UNIT_CELL.sub(" ", raw.replace("$", " "))
         text = _normalize_source(velocity_notation(raw))
         for v, literal, pos in _numbers(text):
@@ -146,7 +153,7 @@ def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
     offset_lines = tex[: len(tex) - len(tex.split("\\begin{document}", 1)[-1])].count("\n")
     findings = []
     for lineno, line in enumerate(body.splitlines(), start=offset_lines + 1):
-        norm = velocity_notation(_normalize_tex(_unwrap_units(line)))
+        norm = velocity_notation(_normalize_tex(_unwrap_units(_normalize_signs(line))))
         cited = _CITATION.search(re.sub(r"(?<!\\)%.*", "", line))
         for value, literal, pos in _numbers(norm):
             negative, unit = _measurement(norm, pos, literal)

@@ -208,8 +208,14 @@ reviews go into the workspace history. Run it again after edits.
 Use `--tex path/to/draft.tex` to pick a draft, `--sources` for extra numerical
 records or `--cite-report path/to/report.json` for a labeled check. A missing,
 partial or outdated citation report leaves unmatched citations incomplete.
-The offline review checks saved evidence against the draft and bibliography.
-It does not reread the corpus. Use `citecheck --mode full --no-publish` to
+The offline review checks saved evidence against the draft and bibliography
+without rereading the corpus.
+For papers without an ADS identifier or DOI, it compares the individual
+BibTeX entry with the one recorded by `citecheck`. Reformatting that entry
+can invalidate the comparison. Older reports without this record leave
+those citations incomplete. If a key now refers to a different paper,
+review its author confirmation before rerunning `citecheck`.
+Use `citecheck --mode full --no-publish` to
 check the papers without publishing, then run `review-draft` again.
 The [worked example](design/literature-claims.md#run-the-example-offline)
 starts with an author-approved selection and saved opening.

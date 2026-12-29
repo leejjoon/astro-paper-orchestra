@@ -48,9 +48,13 @@ def cite_occurrences(tex: str) -> list[dict]:
             marked = clean[: m.start()] + "⟦" + m.group(0) + "⟧" + clean[m.end() :]
             # the citing sentence (and the one before) in the whitespace-flattened paragraph
             fpos = len(re.sub(r"\s+", " ", clean[: m.start()]))
+            # Both offsets must use the same whitespace as flat. A raw command
+            # can span lines and its indentation would consume following words.
+            command = re.sub(r"\s+", " ", m.group(0))
+            end_pos = fpos + len(command)
             si = next(i for i, (a, b) in enumerate(spans) if a <= fpos < b or i == len(spans) - 1)
             a, b = spans[si]
-            sentence = (flat[a:fpos] + "⟦" + m.group(0) + "⟧" + flat[fpos + len(m.group(0)) : b]).strip()
+            sentence = (flat[a:fpos] + "⟦" + command + "⟧" + flat[end_pos:b]).strip()
             prev = flat[spans[si - 1][0] : spans[si - 1][1]].strip() if si > 0 else ""
             for index, k in enumerate(keys):
                 # Identical commands can occur in distinct claims on one source line.

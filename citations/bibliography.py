@@ -1,6 +1,14 @@
 """Resolve BibTeX entries to publisher, ADS and Papertrail identifiers."""
 
+import hashlib
 import re
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class PaperIdentity:
+    bibcode: str | None
+    entry_hash: str | None
 
 
 def doi_id(doi: str) -> str:
@@ -24,13 +32,23 @@ def _entries(bib_text: str):
         doi_match = re.search(r"10\.\d+/.+?(?=\s*,|\s|10\.\d{4,9}/|$)", field.group(1)) if field else None
         doi = doi_match.group() if doi_match else None
         bibcode = ads.group(1).replace("%26", "&") if ads else doi_id(doi) if doi else None
-        yield key, {"key": key, "bibcode": bibcode, "doi": doi}
+        yield key, {"key": key, "bibcode": bibcode, "doi": doi}, entry.strip()
+
+
+def bib_identities(bib_text: str) -> dict[str, PaperIdentity]:
+    """Bind papers without an ADS or DOI identifier to their own BibTeX entry."""
+    identities = {}
+    for key, record, entry in _entries(bib_text):
+        bibcode = record["bibcode"]
+        digest = None if bibcode else hashlib.sha256(entry.encode()).hexdigest()
+        identities[key] = PaperIdentity(bibcode, digest)
+    return identities
 
 
 def bib_bibcodes(bib_text: str) -> dict[str, str | None]:
-    return {key: record["bibcode"] for key, record in _entries(bib_text)}
+    return {key: record["bibcode"] for key, record, _ in _entries(bib_text)}
 
 
 def bib_papers(keys, bib_text: str) -> list[dict]:
-    entries = dict(_entries(bib_text))
+    entries = {key: record for key, record, _ in _entries(bib_text)}
     return [entries.get(k, {"key": k, "bibcode": None, "doi": None}) for k in sorted(keys)]

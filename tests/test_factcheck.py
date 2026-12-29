@@ -41,6 +41,18 @@ class NumericalChecks(unittest.TestCase):
         self.assertEqual(check(r"$12.3^{+0.4}_{-0.3}$", {"log": "12.3 +0.4/-0.3"}), [])
         self.assertEqual(check("7.3 m/s and -5 ppm", {"log": "- 7.3 m/s\n- -5 ppm"}), [])
 
+    def test_separators_are_not_unary_minus(self):
+        for source in ("Run A - 7.3 m/s rms", "Run A – 7.3 m/s rms", "Offset — 7.3 m/s", "Run $A$ - 7.3 m/s"):
+            with self.subTest(source=source):
+                self.assertEqual(check("7.3 m/s", {"log": source}), [])
+                (finding,) = check("-7.3 m/s", {"log": source}, detailed=True)
+                self.assertIn("Sign", finding["issue"])
+                self.assertEqual(check(source, {"log": "7.3 m/s"}), [])
+        for draft in ("Kepler-452", "Night one – 452 spectra", "$v - 452$ m/s"):
+            self.assertEqual(check(draft, {"log": "452 m/s"}), [])
+        for source in (r"Run A - $-$7.3 m/s", "Offset = - 7.3 m/s", "Offset − 7.3 m/s"):
+            self.assertEqual(check("-7.3 m/s", {"log": source}), [])
+
     def test_velocity_units_across_tex_groups(self):
         for value in (
             r"7.3 km s$^{-1}$",

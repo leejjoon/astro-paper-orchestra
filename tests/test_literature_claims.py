@@ -146,6 +146,22 @@ class LiteratureClaimTests(unittest.TestCase):
         self.assertIn("Other is outside", problems)
         self.assertIn("Calibration is required", problems)
 
+    def test_replacing_opening_reference_with_same_key_withholds_evidence(self):
+        self.replay()
+        bib = self.work.library_bib()
+        for replacement in ("Unrelated work", "Unrelated work}, doi={10.1234/new"):
+            with self.subTest(replacement=replacement):
+                self.bib.write_text(bib.replace("Nightly wavelength calibration", replacement))
+                data = self.draft_review()
+                self.assertFalse(data["opening"])
+                self.assertIn("Calibration differs", " ".join(data["gaps"]))
+                for row in data["citations"]:
+                    if row["key"] == "Calibration":
+                        self.assertIsNone(row["authors_note"])
+                        self.assertIsNone(row["title"])
+                    else:
+                        self.assertTrue(row["title"])
+
     def test_draft_review_does_not_reuse_stale_author_passages(self):
         self.replay()
         Path(self.work.log).write_text("The experiment was repeated.")

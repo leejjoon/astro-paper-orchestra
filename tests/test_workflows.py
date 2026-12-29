@@ -84,13 +84,13 @@ class OfflineWorkflow(unittest.TestCase):
     def check_draft(self, tex=TEX, llm=model, **opts):
         return citecheck.run(tex, BIB, str(self.root), "test", str(self.cache), llm, **opts)
 
-    def review_inputs(self, tex, **opts):
+    def review_inputs(self, tex, *, bib=BIB + "\n@article{B, doi={10.1234/other}}", **opts):
         from citations import CitationChecker, Corpus
 
         self.init()
         draft = self.work / "latex_writeup/raw_draft_paper.tex"
         draft.write_text(tex)
-        draft.with_name("references.bib").write_text(BIB + "\n@article{B, doi={10.1234/other}}")
+        draft.with_name("references.bib").write_text(bib)
         with Corpus(self.root) as corpus:
             checker = CitationChecker(corpus, model, "test", self.cache)
             result = checker.check(tex, draft.with_name("references.bib").read_text(), **opts)
@@ -160,6 +160,24 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertEqual(data["counts"]["supported"], 0)
         self.assertIn(notes["B"], md)
         path.write_text("{}")
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
+
+    def test_author_confirmation_requires_same_unidentified_entry(self):
+        notes = {"B": "Checked the printed atlas."}
+        bib = BIB + "\n@book{B, title={Printed atlas}, year={2018}}"
+        draft, report = self.review_inputs(r"The atlas \citep{B}.", bib=bib, author_checked=notes)
+        (self.work / "citecheck_author_checked.json").write_text(json.dumps(notes))
+        refs = draft.with_name("references.bib")
+        refs.write_text(bib.replace("/atlas", "/new"))
+        self.assertEqual(self.review_output()[0]["counts"]["author_checked"], 1)
+        refs.write_text(bib.replace("Printed atlas", "Another book"))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertNotIn(notes["B"], md)
+        refs.write_text(bib)
+        legacy = json.loads(report.read_text())
+        legacy["rows"][0].pop("entry_hash", None)
+        report.write_text(json.dumps(legacy))
         self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
 
     def test_review_does_not_upgrade_old_verdict_on_report_rewrite(self):
@@ -241,6 +259,21 @@ class OfflineWorkflow(unittest.TestCase):
                 r"The atlas covers the visible range (see: ⟦\citealt{A}⟧).",
             ],
         )
+
+    def test_wrapped_group_cannot_drop_negation_from_citation_target(self):
+        prompts = []
+
+        def capture(prompt):
+            prompts.append(prompt)
+            return model(prompt)
+
+        tex = "Prior sentence.\n\\citet{A,\n        B} did not detect drift. Other work follows."
+        rows = self.check_draft(tex, llm=capture, mode="full")
+        target = r"⟦\citet{A, B}⟧ did not detect drift."
+        self.assertEqual(re.findall(r"^target sentence: (.*)$", prompts[0], re.M), [target])
+        self.assertEqual({row["sentence"] for row in rows}, {target})
+        self.assertEqual({row["line"] for row in rows}, {2})
+        self.assertEqual({row["cite"] for row in rows}, {"\\citet{A,\n        B}"})
 
     def test_standalone_checker_upgrades_routed_cache_to_full(self):
         from citations import CitationChecker, Corpus
