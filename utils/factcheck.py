@@ -40,6 +40,7 @@ def _normalize_signs(text):
     # Preserve explicit unary signs before discarding TeX groups and spacing.
     # Some sources use an attached en dash for minus. A spaced dash after
     # a label ("Run A – 7.3") or between numbers is a separator.
+    text = text.replace("+/-", "±")
     text = re.sub(r"–(?!\d)", " ", text).replace("–", "-")
     text = re.sub(r"(?<=\d)[ \t]+−[ \t]+(?=\d)", " - ", text)
     text = text.replace("{-}", "−").replace("{−}", "−")
@@ -54,7 +55,7 @@ def _normalize_signs(text):
         return "$−" + body[1:] + "$" if body.startswith("-") else match.group()
 
     text = re.sub(r"(?<!\\)\$([^$\n]*)\$", math_sign, text)
-    text = re.sub(r"(?<![\w-])-\$(?=\d)", "$-", text)
+    text = re.sub(r"(?<![\w$-])-\$(?=\d)", "$-", text)
     prefix = r"^|[({\[=:/|<>≤≥≈]|" + relation
     text = re.sub(rf"(?m)({prefix})[ \t]*-(?=[ \t\\~])", r"\1 −", text)
     return re.sub(r"−(?:[^\S\r\n]|\\[,!]|~)*(?=\d)", "-", text)
@@ -117,7 +118,7 @@ def _measurement(text, pos, literal):
     match = _UNIT.match(text, pos + len(literal))
     unit = match.group(1).lower().replace("percent", "%") if match else ""
     sign = pos - 1
-    if sign < 0 or text[sign] != "-" or text.endswith("+/", 0, sign):
+    if sign < 0 or text[sign] != "-":
         return False, unit
     # Exclude ranges and identifiers such as 12-18 and Kepler-452.
     return sign == 0 or (not text[sign - 1].isalnum() and text[sign - 1] != "-"), unit

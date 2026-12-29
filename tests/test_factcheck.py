@@ -62,8 +62,16 @@ class NumericalChecks(unittest.TestCase):
                 for draft, source in ((measurement, "+7.3 m/s"), ("7.3 m/s", measurement)):
                     (finding,) = check(draft, {"log": source}, detailed=True)
                     self.assertIn("Sign", finding["issue"])
-        for value in ("12–18", "12 − 18", "12 – 18", "12 - 18"):
+        for value in ("12–18", "12 − 18", "12 – 18", "12 - 18", "$12$-$18$"):
             self.assertEqual(check(value + " m/s", {"log": "12 to 18 m/s"}), [])
+
+    def test_plus_minus_uncertainty_is_unsigned(self):
+        tex = r"$12.3 \pm 0.4$ m/s"
+        for value in ("12.3 +/- 0.4 m/s", "12.3+/-0.4 m/s", "12.3 ± 0.4 m/s"):
+            self.assertEqual(check(tex, {"log": value}), [])
+            self.assertEqual(check(value, {"log": "12.3 ± 0.4 m/s"}), [])
+            (finding,) = check("-0.4 m/s", {"log": value}, detailed=True)
+            self.assertIn("Sign", finding["issue"])
 
     def test_velocity_units_across_tex_groups(self):
         for value in (
