@@ -13,7 +13,8 @@ from citations.manuscript import cite_occurrences
 from methods.literature_claims import Sentence, evaluate, literals, section_spans
 from pipeline import Workspace, WorkspaceError, drafting
 from pipeline.cli import main
-from pipeline.research import read_json, research
+from pipeline.refinement import refine
+from pipeline.research import check_citations, read_json, research
 from utils import step_problems
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -384,6 +385,36 @@ class LiteratureClaimTests(unittest.TestCase):
         self.assertEqual((old / "updated_template.tex").read_text(), generated)
         self.assertTrue(read_json(old / "literature_claims.json")["ready"])
 
+    def test_appendix_checked_in_every_bundled_template(self):
+        from utils.factcheck import check
+
+        for path in (ROOT / "templates").glob("*/template.tex"):
+            with self.subTest(template=path.parent.name):
+                tex = path.read_text().replace(
+                    r"% \appendix", "\\appendix\n" + r"We measured 873.4 m/s \citep{Unapproved}."
+                )
+                line = next(i for i, s in enumerate(tex.splitlines(), 1) if "873.4" in s)
+                self.assertIn(("Unapproved", line), [(c["key"], c["line"]) for c in cite_occurrences(tex)])
+                with self.assertRaisesRegex(WorkspaceError, "Unapproved"):
+                    check_citations(tex, {})
+                self.assertIn(("873.4", line), [(r["number"], r["line"]) for r in check(tex, {})])
+
+    def test_citation_variants_and_document_boundaries(self):
+        from utils.factcheck import check
+
+        for command in (r"\citep {Bad}", r"\Citet* [see] [p. 987] {Bad}", r"\citeyearpar{Bad}",
+                        r"\nocite{Bad}", r"\citetalias{Bad}", r"\citepalias{Bad}", "\\citeauthor\n{Bad}", r"\parencite{Bad}"):
+            with self.subTest(command=command):
+                tex = (r"\cite{Preamble}\begin{document}" + "\n% \\end{document}\n"
+                       + r"\bibliographystyle{1234}" + "\n" + command
+                       + "\n\\end{document}\n" + r"1234 \citep{After}")
+                self.assertEqual([c["key"] for c in cite_occurrences(tex, include_nocite=True)], ["Bad"])
+                if "nocite" in command:
+                    self.assertFalse(cite_occurrences(tex))
+                self.assertFalse(check(tex, {}))
+                with self.assertRaisesRegex(WorkspaceError, "Bad"):
+                    check_citations(tex, {})
+
     def test_all_bundled_templates_keep_other_sections(self):
         for path in (ROOT / "templates").glob("*/template.tex"):
             with self.subTest(template=path.parent.name):
@@ -447,6 +478,92 @@ class LiteratureClaimTests(unittest.TestCase):
             drafting.write(self.work)
         self.assertTrue(Path(self.work.draft).is_file())
         self.assertEqual(self.bib.read_text(), revised)
+
+    def test_missing_draft_bibliography_withholds_opening(self):
+        self.replay()
+        self.bib.unlink()
+        data = self.draft_review()
+        self.assertFalse(data["opening"])
+        self.assertIn("Missing draft bibliography", " ".join(data["gaps"]))
+
+    def mock_refine(self, transform):
+        def render(texfile_path):
+            src = Path(texfile_path)
+            text = transform(src.read_text(), src.parent)
+            if text is not None:
+                src.with_name("final_refined_paper.tex").write_text(text)
+            src.with_name("content_refinement_worklog.json").write_text("{}")
+            pdf = src.with_name("final_refined_paper.pdf")
+            pdf.touch()
+            return str(pdf)
+
+        with patch(
+            "methods.agents.content_refinement_agent.ContentRefinementAgent.run", side_effect=render
+        ) as render_mock:
+            result = refine(self.work, review_model="reviewer")
+            render_mock.assert_called_once()
+            return result
+
+    def test_failed_refinements_never_become_current(self):
+        self.replay()
+        shutil.copy(self.template, self.work.draft)
+        first = self.mock_refine(lambda tex, folder: tex + "\n% approved")
+
+        def change_bib(tex, folder):
+            (folder / "references.bib").write_text("")
+            return tex
+
+        for error, transform in (
+            ("Opening changed", lambda tex, folder: tex.replace("+6.2", "+16.2")),
+            ("Unapproved", lambda tex, folder: tex.replace(r"\end{document}", r"\Citet{Unapproved}")),
+            ("Calibration", change_bib),
+            ("no manuscript", lambda tex, folder: None),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(WorkspaceError, error):
+                self.mock_refine(transform)
+            self.assertEqual(self.work.latest_draft(), first)
+            self.assertEqual(self.work.refine_rounds(), ["round_1"])
+        second = self.mock_refine(lambda tex, folder: tex)
+        self.assertIn("% approved", Path(second).read_text())
+        self.assertEqual(self.work.latest_draft(), second)
+
+    def test_refinement_checks_round_inputs_and_evidence_changes(self):
+        self.replay()
+        shutil.copy(self.template, self.work.draft)
+        first = self.mock_refine(lambda tex, folder: tex)
+        bib = Path(first).with_name("references.bib")
+        bib.write_text("% deleted entries")
+        with patch("methods.agents.content_refinement_agent.ContentRefinementAgent.run") as run:
+            with self.assertRaisesRegex(WorkspaceError, "Calibration"):
+                refine(self.work)
+            run.assert_not_called()
+        shutil.copy(self.bib, bib)
+
+        def change_passage(tex, folder):
+            self.packet.write_text(self.packet.read_text() + "\n")
+            return tex
+
+        with self.assertRaisesRegex(WorkspaceError, "current selection"):
+            self.mock_refine(change_passage)
+        self.assertEqual(self.work.latest_draft(), first)
+
+    def test_new_write_starts_new_series_without_deleting_old_rounds(self):
+        self.replay()
+        shutil.copy(self.template, self.work.draft)
+        old = self.mock_refine(lambda tex, folder: tex + "\n% older")
+        with (
+            patch("methods.agents.section_writing_agent.call_llm_with_images",
+                  return_value={"parsed_response": self.template.read_text() + "\n% newer"}),
+            patch("pipeline.drafting.compile_tex", return_value=self.work.template),
+        ):
+            drafting.write(self.work)
+        self.assertEqual(self.work.latest_draft(), self.work.draft)
+        self.assertIn("% older", Path(old).read_text())
+        Path(old).parent.rename(Path(self.work.root) / "saved_round")
+        new = self.mock_refine(lambda tex, folder: tex)
+        self.assertEqual(Path(new).parent.name, "round_2")
+        self.assertIn("% newer", Path(new).read_text())
+        self.assertEqual(self.work.latest_draft(), new)
 
     def test_body_writer_cannot_change_reviewed_opening(self):
         self.assertEqual(self.replay(), 0)

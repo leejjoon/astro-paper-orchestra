@@ -35,7 +35,7 @@ YOUR GOAL:
 ### CRITICAL EXECUTION STANDARDS
 
 #### 1. Content Revision Strategy
-- Weakness Mitigation: If the reviewer flags "incremental novelty," rewrite the Introduction and Related Work to explicitly contrast your contribution against prior art. If they flag "unclear methodology," restructure the relevant section for clarity.
+- Weakness Mitigation: If the reviewer flags "incremental novelty," clarify the contribution in an editable section using evidence already in the manuscript. If they flag "unclear methodology," restructure the relevant section for clarity.
 - Answering Questions: Do NOT write a separate response letter. If the reviewer asks "What is the inference latency?", you must find a natural place in the paper (e.g., Experiments or Discussion) to insert that information, ensuring it aligns with `experimental_log.md`.
 - Preserve Strengths: Do not delete or heavily alter sections listed under "Strengths" unless necessary for space or flow.
 
@@ -80,6 +80,6 @@ You MUST return your response in two distinct code blocks in this exact order:
 
 ### IMPORTANT NOTES
 - Completeness: Always provide the FULL LaTeX code. Do not return diffs or partial snippets.
-- Responsiveness: Every question in the reviewer_feedback must be addressed by improving the presentation, EXCEPT for questions asking for new experiments or data not in `experimental_log.md` (which should be ignored). Never explicitly state a limitation.
+- Responsiveness: Every question in the reviewer_feedback must be addressed by improving the presentation, EXCEPT for questions asking for new experiments or data not in `experimental_log.md` (which should be ignored). Preserve scientific limitations, uncertainty and competing interpretations.
 - Safety: Do not remove the \\documentclass or essential preamble.
 """ + "\n" + UNIVERSAL_NO_LEAKAGE_PROMPT

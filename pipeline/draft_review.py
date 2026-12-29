@@ -7,7 +7,7 @@ from pathlib import Path
 from citations.bibliography import bib_identities, changed_references, corpus_doc_id
 from citations.corpus import PROMPT_VERSION
 from citations.evidence import GOOD
-from citations.manuscript import cite_occurrences
+from citations.manuscript import cite_occurrences, is_claim
 from citations.report import ORDER
 
 from . import drafting, verification
@@ -86,14 +86,15 @@ def _library(work, path, occurrences, gaps):
             gaps.append("No reviewed reading list. Check permission to cite each paper.")
         else:
             used = {row["key"] for row in occurrences}
+            cited = {row["key"] for row in occurrences if is_claim(row)}
             for key in sorted(used - allowed.keys()):
                 gaps.append(f"{key} is outside the approved selection. Review the reading list.")
             for key, entry in allowed.items():
-                if entry["policy"] == "must_cite" and key not in used:
+                if entry["policy"] == "must_cite" and key not in cited:
                     gaps.append(f"{key} is required. Find a supported claim or revise the policy.")
     bib = path.with_name("references.bib")
-    if not bib.exists():
-        bib = Path(work.lit_dir) / "references.bib"
+    if not bib.is_file():
+        gaps.append(f"Missing draft bibliography at {bib}.")
     identities = bib_identities(bib.read_text()) if bib.is_file() else {}
     selected = bib_identities(work.library_bib()) if allowed is not None else {}
     changed = changed_references(allowed or {}, identities, selected)
@@ -323,10 +324,11 @@ def review(work, *, tex=None, sources=None, cite_report=None):
     if cite_report:
         require(report_path, "Supply an existing citecheck JSON report.")
     gaps = []
-    occurrences = cite_occurrences(text)
+    occurrences = cite_occurrences(text, include_nocite=True)
     allowed, identities, changed = _library(work, path, occurrences, gaps)
     opening = _opening(work, path, allowed, changed, gaps)
-    citations = _citations(work, occurrences, report_path, allowed, identities, changed, gaps)
+    claims = list(filter(is_claim, occurrences))
+    citations = _citations(work, claims, report_path, allowed, identities, changed, gaps)
     by_line = defaultdict(list)
     for row in citations:
         row["status"] = _status(row)

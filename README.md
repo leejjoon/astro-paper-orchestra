@@ -245,8 +245,8 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
   against the paper's text.
 - Each prompt identifies the sentence to check, including any explanation
   introduced by a colon, and supplies its paragraph for context.
-  Verdicts are cached per sentence and re-verified against the current index. The first
-  run after the v3 prompt update reads citations again and may incur model charges.
+  Verdicts are cached by citation, section and paragraph context, then re-verified against the current index. The first
+  run after the v4 citation context update reads citations again and may incur model charges.
   Use `--fresh` to re-read everything or `--report-only` to regenerate the last report.
 - The report (`<draft>_citecheck.md`) ends with a "Supporting evidence" section. For each
   citation it gives the draft sentence and every quote with its section, paragraph id and page

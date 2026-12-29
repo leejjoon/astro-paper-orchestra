@@ -13,6 +13,8 @@ import os
 import re
 from typing import Dict, Iterable, List, Set, Tuple
 
+from utils.latex import CITATION, document_body
+
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:[eE]([-+]?\d+))?(?![\d_])")
 # Match only a reciprocal second. In particular, ms⁻¹ is not m s⁻¹.
@@ -28,7 +30,6 @@ _UNIT_CELL = re.compile(
     rf"(?<=\d)[ \t]*\|[ \t]*(?=(?:{_VELOCITY_UNIT}|{_FRACTION_UNIT})[ \t]*(?:\||$))",
     re.MULTILINE | re.IGNORECASE,
 )
-_CITATION = re.compile(r"\\(?:cite[tp]?|citealt|citealp|citeauthor|citeyear)\*?(?:\[[^\]]*\])*\{")
 
 
 def velocity_notation(text):
@@ -89,7 +90,7 @@ def _normalize_tex(text: str) -> str:
     text = re.sub(r"(?<!\\)%.*", "", text)  # comments
     # drop commands whose arguments are not prose numbers
     text = re.sub(r"\\uat\{[^}]*\}\{[^}]*\}", " ", text)
-    text = re.sub(r"\\(ref|eqref|cite[tp]?|citealt|citeyear|label|url|href|bibliography\w*|uat|"
+    text = re.sub(r"\\(ref|eqref|label|url|href|bibliography\w*|uat|"
                   r"includegraphics|usepackage|documentclass|begin|end|hspace|vspace|setlength)"
                   r"\*?(\[[^\]]*\])*(\{[^}]*\})?", " ", text)
     text = re.sub(r"\[(width|height|scale|angle)=[^\]]*\]", " ", text)
@@ -157,12 +158,17 @@ def _conflict(known, negative, unit):
 
 def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
     known = _source_index(sources.values())
-    body = tex.split("\\begin{document}", 1)[-1].split("\\bibliography", 1)[0]
-    offset_lines = tex[: len(tex) - len(tex.split("\\begin{document}", 1)[-1])].count("\n")
+    body, offset_lines = document_body(tex)
     findings = []
-    for lineno, line in enumerate(body.splitlines(), start=offset_lines + 1):
+    cited_lines = set()
+
+    def strip_citation(match):
+        cited_lines.add(offset_lines + body.count("\n", 0, match.start()) + 1)
+        return " " + "\n" * match.group().count("\n")
+
+    prose = CITATION.sub(strip_citation, body)
+    for lineno, line in enumerate(prose.splitlines(), start=offset_lines + 1):
         norm = velocity_notation(_normalize_tex(_unwrap_units(_normalize_signs(line))))
-        cited = _CITATION.search(re.sub(r"(?<!\\)%.*", "", line))
         for value, literal, pos in _numbers(norm):
             negative, unit = _measurement(norm, pos, literal)
             if not unit and value.is_integer() and 0 <= value <= 10:
@@ -177,7 +183,7 @@ def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
                     row["number"] = "-" + literal
                 row["issue"] = issue
                 row["review"] = issue
-                if cited:
+                if lineno in cited_lines:
                     row["review"] += ". Citation on this line. Check ownership and run citecheck"
             findings.append(row)
     return findings
@@ -196,8 +202,7 @@ _ARTIFACTS = [
 
 def artifact_check(tex: str) -> List[Dict]:
     """Lines of the document body that look like LLM leftovers or repository references."""
-    body = tex.split("\\begin{document}", 1)[-1]
-    offset_lines = tex[: len(tex) - len(body)].count("\n")
+    body, offset_lines = document_body(tex)
     hits = []
     for lineno, line in enumerate(body.splitlines(), start=offset_lines + 1):
         text = re.sub(r"(?<!\\)%.*", "", line)

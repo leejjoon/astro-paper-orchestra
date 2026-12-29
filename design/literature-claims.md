@@ -125,6 +125,12 @@ Reruns back up the previous template, bibliography, proposal and review
 under `history/literature_*/`. The backup's `latex_writeup/template.tex`
 contains manual edits and `literature_agent_output/updated_template.tex`
 holds the previous generated version. Revise linked sentences through the
-claim file to keep their evidence current. The body writer checks the
-opening before and after generation. Changes to passages or author records
-require a fresh literature run.
+claim file to keep their evidence current. Both `write` and `refine` check the opening, the
+selection and the bibliography used by the draft before and after generation.
+Changes to passages or author records require a fresh literature run.
+
+A successful `write` makes the new raw draft current. Earlier rounds stay
+available through `refine --from-tex FILE`. A refinement becomes current only
+after validation. Inspect rejected proposals under `refine/candidate_*/` or
+`history/rejected_write_*/`. Run `review-draft` to check measurements and
+citation evidence elsewhere in the manuscript, including appendices.

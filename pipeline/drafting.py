@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from citations import Corpus
 
@@ -232,42 +233,51 @@ def check_opening(work, path):
         )
 
 
-def _check_writer_references(work, path, allowed, *, final=False):
-    """Validate the bibliography TeX will use, including newly generated citations."""
+class LiteratureBinding(NamedTuple):
+    selection: str | None
+    opening: str | None
+
+
+def check_manuscript(work, path, *, bib_dir=None, expected=None):
+    """Bind a draft to the reviewed selection, opening and its own build directory."""
     from citations.bibliography import bib_identities, changed_references
 
-    from .research import check_citations
+    from .research import check_citations, handoff_id, passage_file, selection
+
+    allowed = selection(work)
+    state = work.load_state().get("literature", {})
+    binding = LiteratureBinding(state.get("selection"), state.get("opening"))
+    final = expected is not None
+    if final and binding != expected:
+        raise WorkspaceError("Evidence changed during generation. Rerun literature.")
+    if allowed is None:
+        return binding
+    if not binding.selection or binding.selection != handoff_id(work, allowed):
+        raise WorkspaceError("Run literature with the current selection before writing or refining.")
+    if passage_file(work).exists():
+        if binding.opening != opening_id(work):
+            raise WorkspaceError("The claims or review changed. Rerun literature with --claims.")
+        check_opening(work, path)
 
     used = check_citations(Path(path).read_text(), allowed, final=final)
     if not used:
-        return
-    bib = Path(work.latex) / "references.bib"
+        return binding
+    bib = (Path(bib_dir) if bib_dir else Path(path).parent) / "references.bib"
     actual = bib_identities(bib.read_text()) if bib.is_file() else {}
     changed = changed_references(used, actual, bib_identities(work.library_bib()))
     if changed:
         raise WorkspaceError(
-            "Restore the approved entries in latex_writeup/references.bib for "
+            f"Restore the approved entries in {bib} for "
             + ", ".join(sorted(changed)) + "."
         )
+    return binding
 
 
 def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
     from methods.agents.section_writing_agent import SectionWritingAgent
 
-    from .research import handoff_id, passage_file, selection
-
     cfg = work.load_config()
-    allowed = selection(work)
-    grounded = passage_file(work).exists()
-    state = work.load_state().get("literature", {})
-    if allowed is not None:
-        if state.get("selection") != handoff_id(work, allowed):
-            raise WorkspaceError("Run literature with the current selection before writing.")
-        _check_writer_references(work, work.template, allowed)
-        if grounded:
-            if state.get("opening") != opening_id(work):
-                raise WorkspaceError("The claims or review changed. Rerun literature with --claims.")
-            check_opening(work, work.template)
+    binding = check_manuscript(work, work.template)
     require(work.citation_map, "Run `literature` first.")
     model = model or cfg["writer_model"]
     outline = work.lit_outline if osp.exists(work.lit_outline) else work.outline
@@ -286,22 +296,21 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
         model_name=model,
         paper_notes=notes,
     )
-    if allowed is None:
-        writer.run(output_path=work.draft)
-    else:
-        with tempfile.TemporaryDirectory(dir=work.latex) as folder:
-            candidate = Path(folder) / "candidate.tex"
-            writer.run(output_path=str(candidate))
-            if state["selection"] != handoff_id(work, selection(work)):
-                raise WorkspaceError("Evidence changed during writing. Rerun literature.")
-            _check_writer_references(work, candidate, allowed, final=True)
-            if grounded:
-                if state["opening"] != opening_id(work):
-                    raise WorkspaceError("Evidence changed during writing. Rerun literature.")
-                check_opening(work, candidate)
-            candidate.replace(work.draft)
-    pdf = compile_tex(work.draft) if osp.exists(work.draft) else None
-    work.mark("write", model=model, compiled=bool(pdf))
+    with tempfile.TemporaryDirectory(dir=work.latex) as folder:
+        candidate = Path(folder) / "candidate.tex"
+        writer.run(output_path=str(candidate))
+        require(candidate, "The writer produced no draft.")
+        try:
+            check_manuscript(work, candidate, bib_dir=work.latex, expected=binding)
+        except WorkspaceError:
+            work.backup("rejected_write", [str(candidate)])
+            raise
+        candidate.replace(work.draft)
+    previous = work.last_round_number()
+    work.mark("write", model=model, compiled=False, previous_round=previous)
+    pdf = compile_tex(work.draft)
+    if pdf:
+        work.mark("write", model=model, compiled=True, previous_round=previous)
     report(t0, [work.draft, pdf or work.draft.replace(".tex", ".pdf")])
     if not pdf:
         print("   PDF did not compile; see latex_writeup/raw_draft_paper.log")

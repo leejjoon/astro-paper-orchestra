@@ -66,6 +66,7 @@ class ContentRefinementAgent:
         max_reflections: int = 3,
         work_dir: str = "./paper_workspace",
         review_model_name: str = None,
+        protect_opening: bool = False,
     ):
         """
         Agent responsible for refining a paper by dynamically generating reviews
@@ -76,6 +77,7 @@ class ContentRefinementAgent:
         self.review_model_name = review_model_name or model_name
         self.max_reflections = max_reflections
         self.system_prompt = content_refinement_agent_system_prompt
+        self.protect_opening = protect_opening
         self.work_dir = work_dir
 
         os.makedirs(self.work_dir, exist_ok=True)
@@ -244,6 +246,11 @@ Respond in JSON format with the following structure:
             self.work_dir, "content_refinement_worklog.json"
         )
 
+        opening_rule = (
+            "Keep the Introduction and Related Work marker lines and everything between "
+            "each pair unchanged. These sections have reviewed evidence. Apply edits elsewhere."
+            if self.protect_opening else ""
+        )
         context_files = {
             "guidelines": self._read_file(self.guidelines_path),
             "experimental_log": self._read_file(self.experimental_log_path),
@@ -322,6 +329,7 @@ INSTRUCTION:
 1. Your goal is to IMPROVE the reviewer score (Current: {self.current_score}).
 2. Address the 'Weaknesses' and 'Questions' in the Reviewer Feedback above.
 3. Output the JSON Worklog first, then the Full Revised LaTeX.
+{opening_rule}
 """
 
             valid_pdf_for_context = final_valid_pdf_path
@@ -528,6 +536,8 @@ INSTRUCTION:
             prompt = f"""You are a LaTeX formatting expert. Your task is to fix the formatting issues identified in the feedback below.
 You must STRICTLY follow the provided formatting guidelines.
 CRITICAL: You are ONLY allowed to make formatting, layout, and spacing adjustments. You MUST NOT change any content, text, claims, data, or citations in the paper unless explicitly allowed by the feedback.
+
+{opening_rule}
 
 --- CURRENT FORMATTING FEEDBACK ---
 {json.dumps(formatting_review, indent=2)}

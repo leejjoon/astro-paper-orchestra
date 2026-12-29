@@ -93,6 +93,12 @@ class Workspace:
         rounds = [d for d in os.listdir(self.refine_dir) if d.startswith("round_")]
         return sorted(rounds, key=lambda d: int(d.split("_")[1]))
 
+    def last_round_number(self):
+        """Never reuse the number of a round superseded by a fresh write."""
+        rounds = self.refine_rounds()
+        last = int(rounds[-1].split("_")[1]) if rounds else 0
+        return max(last, self.load_state().get("write", {}).get("previous_round", 0))
+
     @classmethod
     def open(cls, workdir):
         work = cls(workdir)
@@ -169,8 +175,13 @@ def require(path: str, hint: str):
 
 def latest_tex(work: Workspace) -> str:
     rounds = work.refine_rounds()
-    if rounds:
-        tex = osp.join(work.refine_dir, rounds[-1], "final_refined_paper.tex")
+    # Keep historical rounds available for --from-tex, but a successful
+    # rewrite starts a new manuscript even within the same timestamp.
+    cutoff = work.load_state().get("write", {}).get("previous_round", 0)
+    for name in reversed(rounds):
+        if int(name.split("_")[1]) <= cutoff:
+            break
+        tex = osp.join(work.refine_dir, name, "final_refined_paper.tex")
         if osp.exists(tex):
             return tex
     return work.draft

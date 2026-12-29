@@ -134,6 +134,8 @@ class _VerdictCache:
     def _key(self, claim):
         fields = [
             PROMPT_VERSION,
+            claim["section"],
+            claim["paragraph"],
             claim["prev_sentence"],
             claim["sentence"],
             claim["key"],

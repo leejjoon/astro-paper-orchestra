@@ -23,8 +23,8 @@ After the model, deterministically:
     whose quotes cannot be found becomes "quote_not_found".
 
 Verdicts: supported, partially_supported, not_supported, names_only, quote_not_found,
-no_fulltext. Results are cached per (citing sentence + the sentence before it, key,
-paper, model, prompt version), so editing one sentence re-checks only that sentence.
+no_fulltext. Results are cached per (marked paragraph, section, target
+sentence and previous sentence, key, paper, model, prompt version).
 """
 
 from .checker import CitationChecker

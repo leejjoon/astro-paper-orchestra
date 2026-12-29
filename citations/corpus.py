@@ -6,7 +6,8 @@ import os
 import sqlite3
 from pathlib import Path
 
-PROMPT_VERSION = "citecheck-v3"
+# Earlier reports could reuse a verdict after the surrounding paragraph changed.
+PROMPT_VERSION = "citecheck-v4"
 
 
 SUMMARY_PROMPT_VERSION = "summary-v1"

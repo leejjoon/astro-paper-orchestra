@@ -107,6 +107,23 @@ def automatic_selection(queries, title, abstract):
     return "pending_review", "Insufficient search evidence. " + " ".join(misses)
 
 
+def check_exclusions(policy, papers, problems=(), *, before_discovery=False):
+    """Only catalog identifiers and generated keys can first appear in a search."""
+    known = {name for p in papers.values() for name in p["aliases"] + p["ids"]}
+    for name, rule in policy.papers.items():
+        if rule.policy != "excluded" or name in known:
+            continue
+        if before_discovery and (
+            name.startswith(("doi:", "arxiv:", "ads:", "s2:"))
+            or re.fullmatch(r"ref[0-9a-f]{12}", name)
+        ):
+            continue
+        raise ValueError(
+            f"Unresolved exclusion key {name}. Check the reading list and citation_policy.yaml. "
+            + " ".join(problems)
+        )
+
+
 class Library:
     def __init__(self, previous, policy, mode, cutoff, *, review=False):
         self.previous = previous
@@ -132,11 +149,61 @@ class Library:
                 "current_search": old["current_search"] if review else [],
             }
 
+    def _author_matches(self, paper, matches, direct):
+        """Resolve a previous BibTeX key without rebinding its evidence to a new work."""
+        requested = paper["key"]
+        ids = set(paper["ids"])
+        owners = [k for k, p in self.papers.items() if requested in p["aliases"]]
+        if not owners:
+            # A fresh key and different identifier distinguish a replacement
+            # from a retired entry even if their titles coincide.
+            if ids and not direct:
+                matches = [
+                    k for k in matches
+                    if k in self.active or not self.papers[k].get("entry")
+                    or compatible_ids(ids, self.papers[k]["ids"])
+                ]
+            return matches, direct
+
+        owner = owners[0]
+        old = self.papers[owner]
+        hint = "Verify the identifiers or give the replacement a fresh BibTeX key and review its policy."
+        if len(owners) != 1 or not compatible_ids(ids, old["ids"]):
+            raise ValueError(f"Conflicting identifiers for {requested}. {hint}")
+        if direct or owner in self.active or not old.get("entry"):
+            return matches, direct
+        if matches and matches != owners:
+            raise ValueError(
+                f"Conflicting citation key {requested}. Title matches {', '.join(matches)}. "
+                "Check the reading list and use the existing key for the same paper."
+            )
+        # Without a shared strong ID, allow one title or year correction on
+        # an otherwise stable record. Do not restore an ID the author removed.
+        title_changed = title_id(old) != title_id(paper)
+        year_changed = old["year"] != paper["year"]
+        if old["ids"] and (title_changed or year_changed):
+            raise ValueError(f"No shared identifier for {requested}. {hint}")
+        if title_changed or year_changed:
+            if old["authors"] != paper["authors"] or (
+                title_changed and (year_changed or not old["year"] or not old["authors"])
+            ):
+                raise ValueError(f"Conflicting citation key {requested}. {hint}")
+            # Only the corrected entry may supply its abstract and date.
+            for field in ("abstract", "date"):
+                old[field] = paper.get(field, "")
+            old.pop("abstract_source", None)
+            return owners, True
+        return matches, direct
+
     def add(self, paper, source):
         ids = set(paper["ids"])
-        direct = [k for k, p in self.papers.items() if ids.intersection(p["ids"])]
-        matches = direct or [k for k, p in self.papers.items() if title_id(p) == title_id(paper)]
+        matches = [k for k, p in self.papers.items() if ids.intersection(p["ids"])]
+        direct = bool(matches)
+        if not direct:
+            matches = [k for k, p in self.papers.items() if title_id(p) == title_id(paper)]
         requested = paper.get("key")
+        if requested and source["origin"] == "author" and paper.get("entry"):
+            matches, direct = self._author_matches(paper, matches, direct)
         if len(matches) > 1 or any(
             not compatible_ids(ids, self.papers[k]["ids"])
             or (
@@ -203,6 +270,7 @@ class Library:
         return key
 
     def select(self, enrich=None):
+        check_exclusions(self.policy, self.papers, self.problems)
         unused = set(self.policy.papers)
         for key, p in self.papers.items():
             old = self.previous.get(key, {})
@@ -276,6 +344,8 @@ class Library:
                     self.problems.append(f"{key}: mandatory citation needs supporting evidence")
             if old:
                 for field in (
+                    "title",
+                    "year",
                     "policy",
                     "eligible",
                     "issues",

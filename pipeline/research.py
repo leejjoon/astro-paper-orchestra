@@ -13,6 +13,7 @@ from methods.literature_inputs import author_records, input_files, load_policy
 from methods.literature_library import (
     Library,
     catalog_paper,
+    check_exclusions,
     compatible_ids,
     writer_files,
 )
@@ -361,6 +362,7 @@ def research(
                         request["keys"].append(key)
         before_search = len(library.problems)
         if not review and mode != "library-only":
+            check_exclusions(policy, library.papers, library.problems, before_discovery=True)
             discover(catalog, outline, query, follow)
         search_problems = (
             previous["search_problems"] if review else library.problems[before_search:]
@@ -412,11 +414,17 @@ def selection(work):
     path = reading_list(work)
     if not path.exists():
         if "research" in work.load_state() or any(input_files(Path(work.materials))):
-            raise WorkspaceError("Run research before writing with a library.")
+            raise WorkspaceError("Run research before writing or refining with a library.")
         return None
     data = read_json(path)
     if data["fingerprint"] != fingerprint(work):
         raise WorkspaceError("Library inputs changed. Run research or review-literature first.")
+    # Reading lists created before exclusion validation could contain a
+    # warning and still export the very reference the author meant to block.
+    try:
+        check_exclusions(load_policy(Path(work.materials)), data["papers"])
+    except (ValueError, yaml.YAMLError) as exc:
+        raise WorkspaceError(f"Check the library inputs. {exc}") from exc
     allowed, bib = writer_files(data["papers"])
     require(work.citation_map, "Run review-literature to rebuild the citation map.")
     require(path.parent / "references.bib", "Run review-literature to rebuild the bibliography.")
@@ -442,15 +450,17 @@ def handoff_id(work, allowed):
 
 
 def check_citations(text, allowed, *, final=False):
-    from citations.manuscript import cite_occurrences
+    from citations.manuscript import cite_occurrences, is_claim
 
-    used = {item["key"] for item in cite_occurrences(text)}
+    occurrences = cite_occurrences(text, include_nocite=True)
+    used = {item["key"] for item in occurrences}
     unknown = used - allowed.keys()
     if unknown:
         raise WorkspaceError("Citations outside the selection: " + ", ".join(sorted(unknown)))
     if final:
+        cited = {item["key"] for item in occurrences if is_claim(item)}
         for key, paper in allowed.items():
-            if paper["policy"] == "must_cite" and key not in used:
+            if paper["policy"] == "must_cite" and key not in cited:
                 step_problems.warning(
                     "write: unmet mandatory citation",
                     f"{key}: review evidence before adding this citation.",

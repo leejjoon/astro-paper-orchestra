@@ -203,6 +203,26 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertIn(QUOTE, md.read_text())
         self.assertEqual(json.loads(js.read_text())["rows"], rows)
 
+    def test_cache_tracks_paragraph_and_section_context(self):
+        tex = ("\\section{Methods}\n\nThe survey used visible spectra. "
+               r"The measurements were calibrated independently. This range was covered \citep{A}.")
+        for version in (tex, tex.replace("visible", "infrared"), tex.replace("Methods", "Results")):
+            with self.subTest(tex=version):
+                self.assertFalse(self.check_draft(version, mode="full")[0].get("cached"))
+                self.assertTrue(self.check_draft(version, llm=self.fail, mode="full")[0]["cached"])
+
+    def test_comment_lines_do_not_hide_claim_context(self):
+        tex = ("The survey used visible spectra.\n  % \\end{document}\n"
+               "This range was\n% author note\n" + r"covered \citep{A}.")
+        row, = self.check_draft(tex, mode="full")
+        self.assertEqual(row["line"], 5)
+        self.assertEqual(row["prev_sentence"], "The survey used visible spectra.")
+        self.assertIn("This range was covered", row["sentence"])
+        self.assertNotIn("author note", row["paragraph"])
+        revised = tex.replace("visible", "infrared")
+        self.assertFalse(self.check_draft(revised, mode="full")[0].get("cached"))
+        self.assertTrue(self.check_draft(revised, mode="full", llm=self.fail)[0]["cached"])
+
     def test_grouped_citations_and_missing_fulltext(self):
         rows = self.check_draft(r"\citep{A,B} % \citep{C}")
         self.assertEqual({r["key"]: r["verdict"] for r in rows}, {"A": "supported", "B": "no_fulltext"})

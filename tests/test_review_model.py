@@ -70,7 +70,15 @@ class RunnerChoice(unittest.TestCase):
         with open(os.path.join(self.root, "config.json"), "w") as f:
             json.dump(config, f)
         agent = mock.Mock()
-        agent.return_value.run.return_value = "x.pdf"
+        def render(texfile_path):
+            folder = os.path.dirname(texfile_path)
+            for name in ("final_refined_paper.tex", "final_refined_paper.pdf",
+                         "content_refinement_worklog.json"):
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write("draft")
+            return os.path.join(folder, "final_refined_paper.pdf")
+
+        agent.return_value.run.side_effect = render
         args = argparse.Namespace(workdir=self.root, model=None, review_model=cli, from_tex=None, rounds=1)
         with mock.patch.object(cra, "ContentRefinementAgent", agent), mock.patch("builtins.print"):
             run_steps.cmd_refine(args)

@@ -5,7 +5,9 @@ import os
 import os.path as osp
 import shutil
 import time
+import uuid
 
+from .drafting import check_manuscript
 from .runner import report
 from .workspace import Workspace, require
 
@@ -17,21 +19,19 @@ def refine(work: Workspace, *, model=None, rounds=1, from_tex=None, review_model
     require(work.draft, "Run `write` first.")
     model = model or cfg["reflection_model"]
 
-    previous = work.refine_rounds()
-    if from_tex:
-        src_tex = osp.abspath(from_tex)
-    elif previous:
-        src_tex = osp.join(work.refine_dir, previous[-1], "final_refined_paper.tex")
-    else:
-        src_tex = work.draft
+    src_tex = osp.abspath(from_tex) if from_tex else work.latest_draft()
     require(src_tex, "Input .tex for refinement not found.")
 
-    n = int(previous[-1].split("_")[1]) + 1 if previous else 1
+    n = work.last_round_number() + 1
     round_dir = osp.join(work.refine_dir, f"round_{n}")
-    copy_build_files(work, osp.dirname(src_tex), round_dir)
-    input_tex = osp.join(round_dir, "input_paper.tex")
+    # A partial or rejected round remains inspectable but cannot become the
+    # default input to review, verification or the next refinement.
+    candidate = osp.join(work.refine_dir, f"candidate_{uuid.uuid4().hex}")
+    print(f" >> Refinement round {n}: input {src_tex}, staging in {candidate}")
+    copy_build_files(work, osp.dirname(src_tex), candidate)
+    input_tex = osp.join(candidate, "input_paper.tex")
     shutil.copy(src_tex, input_tex)
-    print(f" >> Refinement round {n}: input {src_tex}")
+    binding = check_manuscript(work, input_tex)
 
     t0 = time.time()
     review_model = review_model or cfg.get("review_model") or model
@@ -50,19 +50,22 @@ def refine(work: Workspace, *, model=None, rounds=1, from_tex=None, review_model
         guidelines_path=work.guidelines,
         model_name=model,
         max_reflections=rounds,
-        work_dir=round_dir,
+        work_dir=candidate,
         review_model_name=review_model,
+        protect_opening=bool(binding.opening),
     )
-    out_pdf = agent.run(texfile_path=input_tex)
+    agent.run(texfile_path=input_tex)
+    result = osp.join(candidate, "final_refined_paper.tex")
+    require(result, "Refinement produced no manuscript.")
+    check_manuscript(work, result, expected=binding)
+    os.rename(candidate, round_dir)
     work.mark(f"refine_round_{n}", model=model, review_model=review_model, input=src_tex, reflections=rounds)
     report(
         t0,
         [
             osp.join(round_dir, "content_refinement_worklog.json"),
             osp.join(round_dir, "final_refined_paper.tex"),
-            out_pdf
-            if isinstance(out_pdf, str) and out_pdf.endswith(".pdf")
-            else osp.join(round_dir, "final_refined_paper.pdf"),
+            osp.join(round_dir, "final_refined_paper.pdf"),
         ],
     )
     print(

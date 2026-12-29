@@ -68,6 +68,13 @@ Resolve conflicting rules or conflicting legacy requirements in the author files
 Reuse the same key for the same work. A later import with another key for a
 known identifier retains the original key and records the new alias.
 
+For a title or year correction, keep the existing BibTeX key and authors.
+Rerun `review-literature` to reconcile the change offline. Check the reading
+list for changes before drafting. A conflicting DOI or other strong identifier
+stops the update. Check the identifier first. For a replacement, assign a fresh
+BibTeX key and review the policy and evidence for that key. An exclusion with
+an unknown key also stops the update. Correct the key before continuing.
+
 ## Discovery and review
 
 | Mode | How new candidates enter the library |

@@ -49,6 +49,67 @@ class ResearchTests(unittest.TestCase):
         self.assertCountEqual(titles, [entry["title"] for entry in bib])
         self.assertCountEqual(allowed, [entry["ID"] for entry in bib])
 
+    def test_metadata_corrections_keep_author_key_and_history(self):
+        self.discover(mode="library-only")
+        bib = self.raw / "must_cite.bib"
+        bib.write_text(bib.read_text().replace("The calibration method", "Revised calibration"))
+        research(self.work, review=True)
+        self.assertEqual(selection(self.work)["Calibration"]["title"], "Revised calibration")
+        bib.write_text(bib.read_text().replace("2020", "2019"))
+        result = self.discover()
+        self.assertEqual(selection(self.work)["Calibration"]["year"], 2019)
+        self.assertEqual(selection(self.work)["Calibration"]["policy"], "must_cite")
+        self.assertIn("Calibration year", " ".join(result["changes"]))
+        self.assertEqual(len(result["papers"]), 2)
+        self.assertIn("Revised calibration", self.work.library_bib())
+
+    def test_identifier_replacement_requires_new_key_and_fresh_evidence(self):
+        self.discover(mode="library-only", enrich_abstracts="ads")
+        saved = self.path.read_bytes()
+        bib = self.raw / "references.bib"
+        bib.write_text(bib.read_text().replace("10.0000/control", "10.0000/replacement"))
+        for review in (False, True):
+            with self.assertRaisesRegex(WorkspaceError, "fresh BibTeX key"):
+                self.discover(review=review)
+            self.assertEqual(self.path.read_bytes(), saved)
+        bib.write_text(bib.read_text().replace("{Control,", "{Replacement,"))
+        self.discover()
+        allowed = selection(self.work)
+        self.assertNotIn("Control", allowed)
+        self.assertEqual(allowed["Replacement"]["abstract"], "")
+        self.assertNotIn("abstract_source", allowed["Replacement"])
+        self.assertIn("10.0000/replacement", self.work.library_bib())
+        research(self.work, review=True)
+        self.assertEqual(selection(self.work), allowed)
+
+    def test_renamed_paper_cannot_inherit_removed_identifier_or_abstract(self):
+        self.discover(mode="library-only", enrich_abstracts="ads")
+        bib = self.raw / "references.bib"
+        original = bib.read_text().replace("A stable {RV} control", "A new control")
+        for replacement in ("", "eprint = {2101.01234}"):
+            bib.write_text(original.replace("doi = {10.0000/control}", replacement))
+            with self.assertRaisesRegex(WorkspaceError, "No shared identifier"):
+                research(self.work, review=True)
+            with self.assertRaisesRegex(WorkspaceError, "inputs changed"):
+                selection(self.work)
+
+    def test_misspelled_exclusion_stops_review_and_blocks_old_export(self):
+        self.discover(mode="library-only")
+        saved = self.path.read_bytes()
+        self.policy.write_text("papers:\n  Contorl: {policy: excluded}\n")
+        with patch("pipeline.research.discover", side_effect=AssertionError("catalog")):
+            with self.assertRaisesRegex(WorkspaceError, "Unresolved exclusion key Contorl"):
+                self.discover(mode="automatic")
+        for review in (False, True):
+            with self.assertRaisesRegex(WorkspaceError, "Unresolved exclusion key Contorl"):
+                self.discover(review=review)
+            self.assertEqual(self.path.read_bytes(), saved)
+            with self.assertRaisesRegex(WorkspaceError, "inputs changed"):
+                selection(self.work)
+        self.policy.write_text("papers:\n  Control: {policy: excluded}\n")
+        research(self.work, review=True)
+        self.assertNotIn("Control", selection(self.work))
+
     def test_selection_modes(self):
         original = (self.raw / "references.bib").read_bytes()
         for mode, expected in read_json(EXAMPLE / "expected.json").items():
