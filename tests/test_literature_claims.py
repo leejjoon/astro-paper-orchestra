@@ -336,6 +336,56 @@ class LiteratureClaimTests(unittest.TestCase):
                     original = original[:a] + original[b:]
                 self.assertEqual(original, filled)
 
+    def test_bibliography_checked_before_writing_and_before_replacement(self):
+        self.assertEqual(self.replay(), 0)
+        original = self.bib.read_text()
+        draft = Path(self.work.draft)
+        draft.write_text("Earlier draft")
+        for edit in ("replace", "remove", "duplicate"):
+            with self.subTest(edit=edit):
+                if edit == "remove":
+                    self.bib.unlink()
+                elif edit == "duplicate":
+                    self.bib.write_text("@book{Calibration,title={Other}}\n" + original)
+                else:
+                    self.bib.write_text(original.replace("Nightly wavelength calibration", "Other"))
+                with (
+                    patch("methods.agents.section_writing_agent.SectionWritingAgent") as writer,
+                    self.assertRaisesRegex(WorkspaceError, "Calibration"),
+                ):
+                    drafting.write(self.work)
+                writer.assert_not_called()
+                self.assertEqual(draft.read_text(), "Earlier draft")
+                self.bib.write_text(original)
+
+        def change_during_write(**kwargs):
+            self.bib.write_text(original.replace("Spots in rotating stars", "Other"))
+            return {"parsed_response": self.template.read_text()}
+
+        with (
+            patch("methods.agents.section_writing_agent.call_llm_with_images", change_during_write),
+            patch("pipeline.drafting.compile_tex") as compile_tex,
+            self.assertRaisesRegex(WorkspaceError, "Activity"),
+        ):
+            drafting.write(self.work)
+        compile_tex.assert_not_called()
+        self.assertEqual(draft.read_text(), "Earlier draft")
+
+    def test_unrelated_bibliography_edit_is_preserved(self):
+        self.assertEqual(self.replay(), 0)
+        revised = self.bib.read_text() + "\n@book{Other, title={Other work}}\n"
+        self.bib.write_text(revised)
+        with (
+            patch(
+                "methods.agents.section_writing_agent.call_llm_with_images",
+                return_value={"parsed_response": self.template.read_text()},
+            ),
+            patch("pipeline.drafting.compile_tex", return_value=self.work.template),
+        ):
+            drafting.write(self.work)
+        self.assertTrue(Path(self.work.draft).is_file())
+        self.assertEqual(self.bib.read_text(), revised)
+
     def test_body_writer_cannot_change_reviewed_opening(self):
         self.assertEqual(self.replay(), 0)
         draft = Path(self.work.draft)

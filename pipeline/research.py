@@ -455,6 +455,7 @@ def check_citations(text, allowed, *, final=False):
                     "write: unmet mandatory citation",
                     f"{key}: review evidence before adding this citation.",
                 )
+    return used
 
 
 def grounded_opening(work, agent, outline, papers, claims):

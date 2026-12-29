@@ -36,13 +36,23 @@ def _entries(bib_text: str):
 
 
 def bib_identities(bib_text: str) -> dict[str, PaperIdentity]:
-    """Bind papers without an ADS or DOI identifier to their own BibTeX entry."""
+    """Bind unique keys to an ADS/DOI identifier or to the individual entry."""
     identities = {}
+    duplicates = set()
     for key, record, entry in _entries(bib_text):
+        if key in identities:
+            duplicates.add(key)
         bibcode = record["bibcode"]
         digest = None if bibcode else hashlib.sha256(entry.encode()).hexdigest()
         identities[key] = PaperIdentity(bibcode, digest)
+    for key in duplicates:
+        del identities[key]
     return identities
+
+
+def changed_references(keys, actual, approved):
+    """A missing or ambiguous entry cannot establish a match."""
+    return {key for key in keys if key not in actual or actual[key] != approved.get(key)}
 
 
 def bib_bibcodes(bib_text: str) -> dict[str, str | None]:

@@ -232,10 +232,29 @@ def check_opening(work, path):
         )
 
 
+def _check_writer_references(work, path, allowed, *, final=False):
+    """Validate the bibliography TeX will use, including newly generated citations."""
+    from citations.bibliography import bib_identities, changed_references
+
+    from .research import check_citations
+
+    used = check_citations(Path(path).read_text(), allowed, final=final)
+    if not used:
+        return
+    bib = Path(work.latex) / "references.bib"
+    actual = bib_identities(bib.read_text()) if bib.is_file() else {}
+    changed = changed_references(used, actual, bib_identities(work.library_bib()))
+    if changed:
+        raise WorkspaceError(
+            "Restore the approved entries in latex_writeup/references.bib for "
+            + ", ".join(sorted(changed)) + "."
+        )
+
+
 def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
     from methods.agents.section_writing_agent import SectionWritingAgent
 
-    from .research import check_citations, handoff_id, passage_file, selection
+    from .research import handoff_id, passage_file, selection
 
     cfg = work.load_config()
     allowed = selection(work)
@@ -244,7 +263,7 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
     if allowed is not None:
         if state.get("selection") != handoff_id(work, allowed):
             raise WorkspaceError("Run literature with the current selection before writing.")
-        check_citations(Path(work.template).read_text(), allowed)
+        _check_writer_references(work, work.template, allowed)
         if grounded:
             if state.get("opening") != opening_id(work):
                 raise WorkspaceError("The claims or review changed. Rerun literature with --claims.")
@@ -273,12 +292,11 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
         with tempfile.TemporaryDirectory(dir=work.latex) as folder:
             candidate = Path(folder) / "candidate.tex"
             writer.run(output_path=str(candidate))
-            check_citations(candidate.read_text(), allowed, final=True)
+            if state["selection"] != handoff_id(work, selection(work)):
+                raise WorkspaceError("Evidence changed during writing. Rerun literature.")
+            _check_writer_references(work, candidate, allowed, final=True)
             if grounded:
-                if (
-                    state["selection"] != handoff_id(work, selection(work))
-                    or state["opening"] != opening_id(work)
-                ):
+                if state["opening"] != opening_id(work):
                     raise WorkspaceError("Evidence changed during writing. Rerun literature.")
                 check_opening(work, candidate)
             candidate.replace(work.draft)

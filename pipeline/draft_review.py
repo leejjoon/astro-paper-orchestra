@@ -4,7 +4,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from citations.bibliography import bib_identities, corpus_doc_id
+from citations.bibliography import bib_identities, changed_references, corpus_doc_id
 from citations.corpus import PROMPT_VERSION
 from citations.evidence import GOOD
 from citations.manuscript import cite_occurrences
@@ -96,7 +96,7 @@ def _library(work, path, occurrences, gaps):
         bib = Path(work.lit_dir) / "references.bib"
     identities = bib_identities(bib.read_text()) if bib.is_file() else {}
     selected = bib_identities(work.library_bib()) if allowed is not None else {}
-    changed = {key for key in allowed or {} if key not in identities or identities[key] != selected.get(key)}
+    changed = changed_references(allowed or {}, identities, selected)
     return allowed, identities, changed
 
 
@@ -183,7 +183,7 @@ def _citations(work, occurrences, report_path, allowed, identities, changed, gap
         }
         rows = saved.get(item["claim_id"], [])
         if not identity:
-            gaps.append(f"Line {item['line']} · {key} is missing from references.bib.")
+            gaps.append(f"Line {item['line']} · {key} is missing or duplicated in references.bib.")
         elif key in changed:
             gaps.append(f"Line {item['line']} · {key} differs from the approved bibliography.")
         elif len(rows) > 1:

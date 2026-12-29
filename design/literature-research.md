@@ -171,6 +171,15 @@ Review the generated template before `write`. If the selection changes, rerun
 eligible keys and flags missing mandatory citations. A citation still needs
 source support. Use `citecheck` on the draft to review individual claims.
 
+Before calling the writer, `write` checks the cited entries in
+`latex_writeup/references.bib` against the reviewed library. It repeats the
+check on the proposed draft before replacing the previous draft. A missing
+key, a duplicate key or a changed paper stops the handoff. For entries
+without a DOI or ADS identifier, even a formatting change can invalidate
+the match. Restore the cited entries from the reviewed bibliography, or
+update the author library and rerun the review and literature steps.
+Edits to unrelated entries are preserved.
+
 These controls apply to `run_steps.py`. Existing workspaces with a legacy
 citation map and no library inputs can still repeat the old combined
 literature step until they run `research`. The all-in-one generator and

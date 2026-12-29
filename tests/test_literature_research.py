@@ -455,6 +455,29 @@ class ResearchTests(unittest.TestCase):
             drafting.write(self.work)
         self.assertEqual(Path(self.work.draft).read_text(), "Author text")
 
+    def test_new_body_citation_must_resolve_to_the_reviewed_paper(self):
+        self.discover()
+        with patch(
+            "methods.agents.literature_review_agent.call_gemini_with_contents",
+            return_value={"parsed_response": "Introduction"},
+        ):
+            drafting.literature(self.work, no_compile=True)
+        bib = Path(self.work.latex) / "references.bib"
+        bib.write_text(bib.read_text().replace("10.0000/control", "10.0000/another"))
+        draft = Path(self.work.draft)
+        draft.write_text("Original text")
+        with (
+            patch(
+                "methods.agents.section_writing_agent.call_llm_with_images",
+                return_value={"parsed_response": r"Body \citep{Control}."},
+            ) as writer,
+            patch("pipeline.drafting.compile_tex"),
+            self.assertRaisesRegex(WorkspaceError, "Control"),
+        ):
+            drafting.write(self.work)
+        writer.assert_called_once()
+        self.assertEqual(draft.read_text(), "Original text")
+
     def test_ambiguous_match_stays_withheld_on_offline_review(self):
         fixture = read_json(CATALOG)
         fixture["search"]["stellar variability"][0]["doi"] = "10.0000/different"
