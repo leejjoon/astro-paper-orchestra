@@ -84,6 +84,95 @@ class OfflineWorkflow(unittest.TestCase):
     def check_draft(self, tex=TEX, llm=model, **opts):
         return citecheck.run(tex, BIB, str(self.root), "test", str(self.cache), llm, **opts)
 
+    def review_inputs(self, tex, **opts):
+        from citations import CitationChecker, Corpus
+
+        self.init()
+        draft = self.work / "latex_writeup/raw_draft_paper.tex"
+        draft.write_text(tex)
+        draft.with_name("references.bib").write_text(BIB + "\n@article{B, doi={10.1234/other}}")
+        with Corpus(self.root) as corpus:
+            checker = CitationChecker(corpus, model, "test", self.cache)
+            result = checker.check(tex, draft.with_name("references.bib").read_text(), **opts)
+        report = draft.with_name("raw_draft_paper_citecheck.md")
+        result.write_report(report, tex_path=draft)
+        return draft, report.with_suffix(".json")
+
+    def review_output(self, *args):
+        self.cli("review-draft", *args)
+        path = self.work / "latex_writeup/raw_draft_paper_review.json"
+        return json.loads(path.read_text()), path.with_suffix(".md").read_text()
+
+    def test_review_combines_measurements_and_evidence_offline(self):
+        text = "We measured 52 spectra. " + TEX + "\n" + r"More spectra \citep{A,B}."
+        draft, report = self.review_inputs(text)
+        original = report.read_bytes()
+        data, md = self.review_output()
+        self.assertEqual(data["measurements"][0]["citation_keys"], ["A"])
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertEqual([r["verdict"] for r in data["citations"]], ["supported"] * 2 + ["no_fulltext"])
+        self.assertIn(QUOTE, md)
+        self.assertIn("confirm ownership", md)
+        self.assertEqual(report.read_bytes(), original)
+        self.assertEqual(draft.read_text(), text)
+        extra = self.root / "more.md"
+        extra.write_text("52 spectra")
+        self.assertFalse(self.review_output("--sources", extra)[0]["measurements"])
+
+    def test_review_partial_and_stale_reports(self):
+        text = TEX + r" Other spectra \citep{B}."
+        draft, report = self.review_inputs(text, keys=["A"])
+        saved = self.root / "subset.json"
+        report.rename(saved)
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 2)
+        data, _ = self.review_output("--cite-report", saved)
+        self.assertEqual(data["counts"]["supported"], 1)
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        saved.rename(report)
+        draft.write_text(text.replace("visible", "infrared"))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 2)
+        self.assertNotIn(QUOTE, md)
+        draft.write_text(text)
+        draft.with_name("references.bib").write_text(BIB.replace("/atlas", "/new"))
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 2)
+
+    def test_review_separates_paper_hints_and_missing_quotes(self):
+        _, report = self.review_inputs(r"The atlas has 42 spectra \citep{A}.")
+        data, md = self.review_output()
+        self.assertFalse(data["measurements"])
+        self.assertEqual(data["counts"]["review"], 1)
+        self.assertIn("Numbers absent from the paper", md)
+        content = json.loads(report.read_text())
+        content["rows"][0]["evidence"][0]["quote_ok"] = False
+        report.write_text(json.dumps(content))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertNotIn(QUOTE, md)
+
+    def test_review_keeps_author_confirmation_separate(self):
+        notes = {"B": "Checked the printed atlas."}
+        self.review_inputs(r"The atlas \citep{B}.", author_checked=notes)
+        path = self.work / "citecheck_author_checked.json"
+        path.write_text(json.dumps(notes))
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["author_checked"], 1)
+        self.assertEqual(data["counts"]["supported"], 0)
+        self.assertIn(notes["B"], md)
+        path.write_text("{}")
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
+
+    def test_review_does_not_upgrade_old_verdict_on_report_rewrite(self):
+        _, report = self.review_inputs(TEX)
+        content = json.loads(report.read_text())
+        content["prompt_version"] = "old-prompt"
+        report.write_text(json.dumps(content))
+        self.cli("citecheck", "--corpus", self.root, "--report-only")
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["incomplete"], 1)
+        self.assertIn("prompt changed", md)
+        self.assertNotIn(QUOTE, md)
+
     def test_full_read_cache_and_report(self):
         rows = self.check_draft(mode="full")
         self.assertEqual(rows[0]["verdict"], "supported")

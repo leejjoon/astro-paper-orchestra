@@ -136,6 +136,7 @@ def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
             if detailed:
                 if negative:
                     row["number"] = "-" + literal
+                row["issue"] = issue
                 row["review"] = issue
                 if cited:
                     row["review"] += ". Citation on this line. Check ownership and run citecheck"

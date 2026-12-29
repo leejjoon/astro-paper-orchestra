@@ -185,8 +185,35 @@ from the author's measured velocity and software version.
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text
 python run_steps.py fulltexts --workdir work/paper1          # fetch the library's full texts; list the rest
 python run_steps.py citecheck --workdir work/paper1 --mode full [--propose-fixes]
+python run_steps.py review-draft --workdir work/paper1       # offline review before editing
 python run_steps.py citefix   --workdir work/paper1 --apply <id> ...
 ```
+
+Start with `review-draft` for an **offline evidence review**. It writes
+`<draft>_review.md` and `<draft>_review.json` beside the latest draft. It
+reruns the numerical check and reads saved citation results. It makes no
+model calls, publishes nothing and leaves the manuscript untouched. Previous
+reviews go into the workspace history. Run it again after edits.
+
+- **Measurements** lists discrepancies against the author materials. Check
+  the source of each value, particularly on lines that also cite a paper.
+- **Literature claims** pairs each citation with its sentence, reading-list
+  policy and author note when available. Inspect the verdict, explanation
+  and verified quotations. Author confirmations appear separately.
+- **Missing evidence and permissions** highlights absent required papers,
+  citations outside the selection and gaps in opening review. The report
+  includes the original author records and paper passages only while the
+  reviewed opening and inputs still match.
+
+Use `--tex path/to/draft.tex` to pick a draft, `--sources` for extra numerical
+records or `--cite-report path/to/report.json` for a labeled check. A missing,
+partial or outdated citation report leaves unmatched citations incomplete.
+The offline review checks saved evidence against the draft and bibliography.
+It does not reread the corpus. Use `citecheck --mode full --no-publish` to
+check the papers without publishing, then run `review-draft` again.
+The [worked example](design/literature-claims.md#run-the-example-offline)
+starts with an author-approved selection and saved opening.
+
 `factcheck` compares numbers with the supplied materials. It flags missing
 values, sign changes and conflicts between known units (m/s, cm/s, km/s,
 ppm and percent). It keeps findings on lines with citations visible for

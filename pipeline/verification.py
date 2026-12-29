@@ -17,13 +17,13 @@ from .runner import report
 from .workspace import REPO_DIR, Workspace, WorkspaceError, backup, require
 
 
-def factcheck(work: Workspace, *, tex=None, sources=None, show=30):
+def numerical_review(work, tex, sources):
+    """Read the same draft and source set for both local review commands."""
     from utils.factcheck import (
         artifact_check,
         check,
         figure_captions,
         figure_pdf_text,
-        write_report,
     )
 
     work.load_config()
@@ -41,6 +41,13 @@ def factcheck(work: Workspace, *, tex=None, sources=None, show=30):
         tex = f.read()
     findings = check(tex, sources, detailed=True)
     artifacts = artifact_check(tex)
+    return tex_path, tex, sources, findings, artifacts
+
+
+def factcheck(work: Workspace, *, tex=None, sources=None, show=30):
+    from utils.factcheck import write_report
+
+    tex_path, _, sources, findings, artifacts = numerical_review(work, tex, sources)
     out = osp.splitext(tex_path)[0] + "_factcheck.md"
     write_report(findings, tex_path, sources, out, artifacts)
     for x in artifacts:
