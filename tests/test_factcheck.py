@@ -53,6 +53,18 @@ class NumericalChecks(unittest.TestCase):
         for source in (r"Run A - $-$7.3 m/s", "Offset = - 7.3 m/s", "Offset − 7.3 m/s"):
             self.assertEqual(check("-7.3 m/s", {"log": source}), [])
 
+    def test_attached_en_dash_and_negative_limits(self):
+        for value in ("Offset –7.3", r"$\approx - 7.3$", r"$\sim-$7.3", "< - 7.3", "-$7.3$"):
+            with self.subTest(value=value):
+                measurement = value + " m/s"
+                self.assertEqual(check(measurement, {"log": "-7.3 m/s"}), [])
+                self.assertEqual(check("-7.3 m/s", {"log": measurement}), [])
+                for draft, source in ((measurement, "+7.3 m/s"), ("7.3 m/s", measurement)):
+                    (finding,) = check(draft, {"log": source}, detailed=True)
+                    self.assertIn("Sign", finding["issue"])
+        for value in ("12–18", "12 − 18", "12 – 18", "12 - 18"):
+            self.assertEqual(check(value + " m/s", {"log": "12 to 18 m/s"}), [])
+
     def test_velocity_units_across_tex_groups(self):
         for value in (
             r"7.3 km s$^{-1}$",

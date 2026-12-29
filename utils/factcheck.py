@@ -38,18 +38,25 @@ def velocity_notation(text):
 
 def _normalize_signs(text):
     # Preserve explicit unary signs before discarding TeX groups and spacing.
-    # A spaced hyphen in prose ("Run A - 7.3") and an en dash are separators.
+    # Some sources use an attached en dash for minus. A spaced dash after
+    # a label ("Run A – 7.3") or between numbers is a separator.
+    text = re.sub(r"–(?!\d)", " ", text).replace("–", "-")
+    text = re.sub(r"(?<=\d)[ \t]+−[ \t]+(?=\d)", " - ", text)
+    text = text.replace("{-}", "−").replace("{−}", "−")
+    relation = r"\\(?:approx|sim|simeq|lesssim|gtrsim|leq?|geq?)"
+
     def math_sign(match):
         # Match paired delimiters so a closing math shift in "$A$ - 7" cannot
         # turn the separator into a sign. "$-$7" puts only the sign in math.
         body = match.group(1).strip()
-        if body in ("-", "−"):
+        if re.fullmatch(rf"(?:{relation}\s*)?[-−]", body):
             return " −"
         return "$−" + body[1:] + "$" if body.startswith("-") else match.group()
 
-    text = text.replace("–", " ").replace("{-}", "−").replace("{−}", "−")
     text = re.sub(r"(?<!\\)\$([^$\n]*)\$", math_sign, text)
-    text = re.sub(r"(?m)(^|[({\[=:/|])[ \t]*-(?=[ \t\\~])", r"\1−", text)
+    text = re.sub(r"(?<![\w-])-\$(?=\d)", "$-", text)
+    prefix = r"^|[({\[=:/|<>≤≥≈]|" + relation
+    text = re.sub(rf"(?m)({prefix})[ \t]*-(?=[ \t\\~])", r"\1 −", text)
     return re.sub(r"−(?:[^\S\r\n]|\\[,!]|~)*(?=\d)", "-", text)
 
 
