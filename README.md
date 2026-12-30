@@ -164,6 +164,11 @@ See the [materials worker](integrations/scicollab/materials.md) and
 
 #### Choosing papers before drafting
 
+If your workspace already has a draft and a citation map but no reading list,
+[preview the offline migration](design/literature-research.md#migrate-an-existing-manuscript)
+with `python run_steps.py migrate-literature --workdir work/paper1` before running
+discovery. Review the keys, then repeat with `--apply` to keep the existing prose.
+
 Bring your own BibTeX library and use `research --mode library-only` to skip discovery.
 The default assisted mode keeps discovered papers pending until you approve them.
 Add `--enrich-abstracts` to look up missing abstracts by DOI in ADS and then
@@ -251,7 +256,17 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - The report (`<draft>_citecheck.md`) ends with a "Supporting evidence" section. For each
   citation it gives the draft sentence and every quote with its section, paragraph id and page
   in the cited paper.
-- Verdicts are also stored as papertrail answers, so the quotes are clickable in its reader.
+- The checker saves local reports before publishing answers to Papertrail. Set
+  `papertrail_python` in the workspace config to publish clickable quotes or
+  pass `--no-publish` for a local run. Missing configuration gives a warning
+  and keeps the run local. A failed publication returns exit code 3 and
+  leaves the local reports and proposed fixes available.
+- A retry with `--keys A B` writes `<draft>_partial_citecheck.md` and its JSON
+  sibling. With `--label retry` the prefix becomes `<draft>_retry_partial`.
+  Use `--report-only --keys A B` to refresh the saved partial report.
+  Omit `--keys` to refresh the complete report. Neither command calls a model.
+  Use `review-draft --cite-report PATH` or `citefix --report PATH` to select
+  that JSON file. Run a complete check again to include the cached results.
 - `--propose-fixes` drafts a minimal edit for each flagged citation and re-checks it with a full
   read. `citefix --apply` applies the ones you choose. Unapplied proposals survive later runs.
   Read each one before applying it: the re-check asks whether the cited paper supports the new

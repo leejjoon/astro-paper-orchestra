@@ -77,16 +77,28 @@ def publish(
     )
     if r.returncode != 0:
         raise RuntimeError(f"papertrail publish failed: {r.stderr[-2000:]}")
-    return json.loads(r.stdout.strip().splitlines()[-1])
+    lines = r.stdout.strip().splitlines()
+    if not lines:
+        raise RuntimeError("Papertrail returned no publication receipt.")
+    receipt = json.loads(lines[-1])
+    if not isinstance(receipt, dict) or not all(
+        isinstance(value, dict) and value.get("id") for value in receipt.values()
+    ):
+        raise RuntimeError("Invalid Papertrail publication receipt.")
+    return receipt
 
 
 def publish_results(rows, corpus, papertrail_python, helper, stem):
-    """Store answers and publish each available paper summary once."""
-    from pathlib import Path
-
-    published = publish(
+    """Store answers and return links independently of summary publication."""
+    return publish(
         answer_payloads(rows), corpus.root, papertrail_python, helper, stem + "_citecheck_payloads.json"
     )
+
+
+def publish_summaries(rows, corpus, papertrail_python, helper, stem):
+    """Publish each available paper summary once."""
+    from pathlib import Path
+
     directory = Path(corpus.summary_dir)
     summaries = {}
     for doc in {r["doc_id"] for r in rows if r.get("doc_id") and r["verdict"] != "no_fulltext"}:
@@ -100,4 +112,3 @@ def publish_results(rows, corpus, papertrail_python, helper, stem):
         )
         for doc, value in done.items():
             (directory / f"{doc}.published").write_text(value["id"] + "\n")
-    return published

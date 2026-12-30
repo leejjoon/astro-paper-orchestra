@@ -267,6 +267,44 @@ def section_spans(template):
     return spans
 
 
+def reviewed_sections(tex):
+    """Check the marker pairs and the surrounding top-level LaTeX sections.
+
+    Preserve offsets while masking comments so a commented heading cannot
+    end a protected section. A subsection is still part of its parent.
+    """
+    visible = re.sub(
+        r"(?<!\\)((?:\\\\)*)%[^\n]*",
+        lambda m: m[1] + " " * (len(m[0]) - len(m[1])),
+        tex,
+    )
+    start = visible.find(r"\begin{document}")
+    end = visible.find(r"\end{document}", max(start, 0))
+    if end < 0:
+        end = len(visible)
+    heading_pattern = re.compile(r"\\section\*?\s*(?:\[[^]]*\]\s*)?\{([^}]*)\}")
+    headings = list(heading_pattern.finditer(visible, max(start, 0), end))
+    sections = {}
+    for name, (a, b) in section_spans(tex).items():
+        matches = [
+            i for i, heading in enumerate(headings)
+            if " ".join(heading[1].split()).casefold() == name.casefold()
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one {name} section heading.")
+        i = matches[0]
+        left = headings[i].start()
+        right = headings[i + 1].start() if i + 1 < len(headings) else end
+        if not left < a < b < right:
+            raise ValueError(f"Review markers must be inside {name}.")
+        # Keep the marker boundaries as well as the surrounding prose. Moving
+        # a sentence out of the evidence-linked span also invalidates review.
+        sections[name] = tuple(
+            " ".join(part.split()) for part in (visible[left:a], visible[a:b], visible[b:right])
+        )
+    return sections
+
+
 def render(template, draft, sources, papers):
     """Citations and source lines are constructed locally, never supplied by the writer."""
     opening = Opening.model_validate(draft)

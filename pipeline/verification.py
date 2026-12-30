@@ -3,13 +3,14 @@
 import json
 import os
 import os.path as osp
+import shutil
 import time
 from pathlib import Path
 
 from citations import CitationChecker, Corpus
 from citations.bibliography import corpus_doc_id
 from citations.fixes import propose_fixes as propose_edits
-from citations.publish import publish_results
+from citations.publish import publish_results, publish_summaries
 from citations.report import rewrite_report
 from citations.summaries import WRITER_FIELDS, summarize
 
@@ -146,14 +147,34 @@ def citecheck(
     tex_path = osp.abspath(tex) if tex else work.latest_draft()
     require(tex_path, "Nothing to check yet; run `write` first or pass --tex.")
     tex = Path(tex_path).read_text(encoding="utf-8")
+    # A retry must not replace a complete report, even with the same label.
     stem = osp.splitext(tex_path)[0] + (f"_{label}" if label else "")
+    if keys:
+        stem += "_partial"
     report_path = Path(stem + "_citecheck.json")
+    if report_only:
+        require(
+            report_path,
+            "Run citecheck with these keys first or omit --keys to refresh the complete report."
+            if keys else "Run citecheck first or check the report label.",
+        )
     base_url = os.environ.get("WEBAPP_BASE_URL", "http://127.0.0.1:8000")
     with Corpus(work.corpus_root(corpus)) as library:
         if report_only:
             return rewrite_report(report_path, tex_path, tex, library, base_url, model, mode)
 
+        from utils import step_problems
         from utils.llm_backend_utils import call_llm_with_text_prompt
+
+        publisher = None if no_publish else papertrail_python or cfg.get("papertrail_python")
+        if not no_publish and not publisher:
+            step_problems.warning(
+                "citecheck: publishing",
+                "Saving local reports only. Configure papertrail_python to publish "
+                "or use --no-publish to skip publishing.",
+            )
+        if publisher and not shutil.which(publisher):
+            raise WorkspaceError("Cannot run Papertrail Python. Check --papertrail-python or use --no-publish.")
 
         def llm(prompt):
             response = call_llm_with_text_prompt(
@@ -188,21 +209,26 @@ def citecheck(
             prev = json.loads(report_path.read_text()).get("fixes") or []
             fixes = [f for f in prev if f.get("old") and tex.count(f["old"]) == 1] or None
 
-        published = {}
-        if not no_publish:
-            published = publish_results(
-                rows,
-                library,
-                papertrail_python or cfg.get("papertrail_python"),
-                osp.join(REPO_DIR, "utils", "papertrail_publish.py"),
-                stem,
+        def save(published=None):
+            return result.write_report(
+                report_path.with_suffix(".md"), tex_path=tex_path,
+                published=published, fixes=fixes, base_url=base_url,
             )
-    counts = result.write_report(
-        stem + "_citecheck.md", tex_path=tex_path, published=published, fixes=fixes, base_url=base_url
-    )
+
+        counts = save()
+        if publisher:
+            helper = osp.join(REPO_DIR, "utils", "papertrail_publish.py")
+            try:
+                published = publish_results(rows, library, publisher, helper, stem)
+                save(published)
+                publish_summaries(rows, library, publisher, helper, stem)
+            except (OSError, RuntimeError, ValueError) as exc:
+                step_problems.error(
+                    "citecheck: publishing",
+                    f"Local reports saved at {report_path}. Check Papertrail or use --no-publish. {exc}",
+                )
     if Path(work.citation_map).is_file():
         from citations.evidence import GOOD
-        from utils import step_problems
 
         entries = json.loads(Path(work.citation_map).read_text())
         for row in rows:
@@ -214,8 +240,6 @@ def citecheck(
                 )
     unread = [r for r in rows if r.get("verdict") == "model_gave_no_verdict"]
     if unread:
-        from utils import step_problems
-
         keys = sorted({r.get("key", "?") for r in unread})
         step_problems.error(
             "citecheck: full read",
@@ -226,8 +250,6 @@ def citecheck(
     print(f"   model calls: {stats.calls}; prompt characters: {stats.prompt_chars}")
     numbered = [r for r in rows if r.get("numbers_not_in_paper")]
     if numbered:
-        from utils import step_problems
-
         step_problems.warning(
             "citecheck: numbers",
             f"{len(numbered)} citation(s) have numbers nearby that the cited paper "

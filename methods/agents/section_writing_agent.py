@@ -260,7 +260,8 @@ Here are the input materials for the paper.
 {template_content}
 
 **INSTRUCTION**: 
-1. Identify missing sections in `template.tex`.
+1. Identify missing sections in `template.tex`. Preserve the complete Introduction and
+   Related Work through the next section heading, including their marker comments.
 2. Generate LaTeX content for those sections based on `outline.json`.
 3. Construct tables using data from `experimental_log.md`.
 4. Insert figures using the filenames from the 'figures_list' input.

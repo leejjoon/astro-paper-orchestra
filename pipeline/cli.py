@@ -15,6 +15,7 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
     review-outline  check an existing outline against current sources offline
     research    search or import references and prepare a reading list for review
     review-literature  apply author decisions offline without repeating discovery
+    migrate-literature  preview or adopt an older workspace bibliography offline
     literature  -> literature_agent_output/{references.bib, citation_map.json,
                    updated_template.tex, outline_v1.json}; Introduction + Related
                    Work are written into latex_writeup/template.tex
@@ -157,6 +158,16 @@ def parser():
                          "Use configured ADS then Semantic Scholar, or limit to one catalog.")
     sp = add("review-literature", research, "Apply citation_policy.yaml offline.", model=False)
     sp.set_defaults(review=True, log_status=True)
+
+    def migrate(work, **options):
+        from .migration import migrate_literature
+
+        migrate_literature(work, **options)
+
+    sp = add("migrate-literature", migrate, "Preview an existing library offline.", model=False)
+    sp.add_argument("--apply", action="store_true", help="Back up and adopt the reviewed library.")
+    sp.add_argument("--bind", action="append", default=[], metavar="KEY=IDENTIFIER",
+                    help="Associate a verified catalog identifier with an old key (repeatable).")
     sp = add("literature", drafting.literature, "Write Introduction and Related Work from the selection.")
     sp.add_argument("--claims", help="Render saved claim JSON against literature_passages.json offline.")
     sp.add_argument("--no-compile", action="store_true", help="Save LaTeX without compiling a PDF.")
@@ -224,7 +235,7 @@ def parser():
     sp.add_argument(
         "--papertrail-python", help="papertrail's Python (default: papertrail_python in config.json)."
     )
-    sp.add_argument("--keys", nargs="*", help="Check only these citation keys.")
+    sp.add_argument("--keys", nargs="*", help="Check these keys and save a separate _partial_citecheck report.")
     sp.add_argument("--extra-claims", help="JSON list of extra claims (controls) to check.")
     sp.add_argument("--label", help="Suffix for the report file names.")
     sp.add_argument("--no-publish", action="store_true", help="Do not store answers in papertrail.")

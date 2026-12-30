@@ -297,14 +297,43 @@ def discover(catalog, outline, query, follow):
         catalog.discover("citation", ref, referrer=key)
 
 
+def legacy_workspace(work):
+    return (
+        not reading_list(work).exists()
+        and "research" not in work.load_state()
+        and Path(work.citation_map).is_file()
+        and any(input_files(Path(work.materials)))
+    )
+
+
+MIGRATION_HINT = (
+    "Existing citation map without a reading list. Preview key migration with "
+    "migrate-literature --workdir WORK, then repeat with --apply after review."
+)
+
+
 def research(
     work, *, mode=None, follow=(), query=(), frozen=None, review=False, enrich_abstracts=None
 ):
     require(work.outline, "Run outline first.")
     path = reading_list(work)
+    if legacy_workspace(work):
+        raise WorkspaceError(MIGRATION_HINT)
     if review:
         require(path, "Run research first.")
     previous = read_json(path) if path.exists() else {}
+    data = prepare_library(
+        work, previous, mode=mode, follow=follow, query=query, frozen=frozen,
+        review=review, enrich_abstracts=enrich_abstracts,
+    )
+    save_library(work, data)
+
+
+def prepare_library(
+    work, previous, *, mode=None, follow=(), query=(), frozen=None, review=False,
+    enrich_abstracts=None, migrate=False,
+):
+    """Reconcile author records and policy without changing workspace files."""
     mode = mode or previous.get("mode", "assisted")
     if mode == "library-only" and (follow or query):
         raise WorkspaceError("Library-only mode does not allow discovery.")
@@ -338,7 +367,8 @@ def research(
                                 "key",
                             )
                         }
-                library.problems.append(f"Unresolved identifier {ref}. Run research to look it up.")
+                message = f"Unresolved identifier {ref}."
+                library.problems.append(message if migrate else message + " Run research to look it up.")
                 return None
             return catalog.lookup(ref)
 
@@ -372,25 +402,39 @@ def research(
         if catalog:
             search_problems.extend(catalog.enrichment_problems)
         library.problems[before_search:before_selection] = search_problems
-        library.problems = list(dict.fromkeys(library.problems))
-        citation_map, bib = writer_files(library.papers)
+        if migrate and library.problems:
+            raise ValueError(
+                "Resolve library conflicts before migration. For a missing catalog ID, "
+                "verify its paper and pass --bind KEY=IDENTIFIER. " + " ".join(library.problems)
+            )
+        library.problems = list(dict.fromkeys(library.problems + library.evidence_warnings))
     except (ValueError, yaml.YAMLError) as exc:
         raise WorkspaceError(f"Check the library inputs. {exc}") from exc
 
-    data = {
+    return {
         "mode": mode,
         "cutoff": cutoff,
         "fingerprint": stamp,
         "outline": outline,
         "requests": previous["requests"] if review else catalog.requests,
         "papers": library.papers,
+        "legacy_strings": previous.get("legacy_strings", {}),
         "problems": library.problems,
         "changes": library.changes,
         "search_problems": search_problems,
     }
-    if stamp != fingerprint(work):
+
+
+def save_library(work, data, *, migrate=False):
+    path = reading_list(work)
+    papers = data["papers"]
+    citation_map, bib = writer_files(data)
+    if data["fingerprint"] != fingerprint(work):
         raise WorkspaceError("Library inputs changed during discovery. Run research again.")
-    work.backup("research", [work.lit_dir])
+    if migrate:
+        work.backup("migrate-literature", [work.lit_dir, work.state_path])
+    else:
+        work.backup("research", [work.lit_dir])
     path.parent.mkdir(exist_ok=True)
     for name, text in (
         ("citation_map.json", dump(citation_map)),
@@ -402,9 +446,9 @@ def research(
         temp = target.with_suffix(target.suffix + ".tmp")
         temp.write_text(text)
         temp.replace(target)
-    work.mark("research", mode=mode, eligible=len(citation_map), papers=len(library.papers))
+    work.mark("research", mode=data["mode"], eligible=len(citation_map), papers=len(papers))
     print(
-        f"{len(citation_map)} of {len(library.papers)} papers eligible. "
+        f"{len(citation_map)} of {len(papers)} papers eligible. "
         f"Review decisions and any problems in {path.with_suffix('.md')}"
     )
 
@@ -413,6 +457,8 @@ def selection(work):
     """Prevent stale or manually expanded writer inputs from bypassing author decisions."""
     path = reading_list(work)
     if not path.exists():
+        if legacy_workspace(work):
+            raise WorkspaceError(MIGRATION_HINT)
         if "research" in work.load_state() or any(input_files(Path(work.materials))):
             raise WorkspaceError("Run research before writing or refining with a library.")
         return None
@@ -425,7 +471,7 @@ def selection(work):
         check_exclusions(load_policy(Path(work.materials)), data["papers"])
     except (ValueError, yaml.YAMLError) as exc:
         raise WorkspaceError(f"Check the library inputs. {exc}") from exc
-    allowed, bib = writer_files(data["papers"])
+    allowed, bib = writer_files(data)
     require(work.citation_map, "Run review-literature to rebuild the citation map.")
     require(path.parent / "references.bib", "Run review-literature to rebuild the bibliography.")
     if (
@@ -484,7 +530,7 @@ def grounded_opening(work, agent, outline, papers, claims):
             work.config["idea_filename"],
             work.config["experimental_log_filename"],
         )
-        grounding.section_spans(context["template.tex"])
+        grounding.reviewed_sections(context["template.tex"])
         draft = read_json(claims) if claims else agent.draft_claims(outline, sources, papers)
         latex, review = grounding.render(context["template.tex"], draft, sources, papers)
     except ValidationError as exc:

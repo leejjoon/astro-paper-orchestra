@@ -46,6 +46,62 @@ reference lacks evidence in the fixture, so the report asks for review.
 See [expected selections before editing](examples/literature/expected.json)
 and [the executable checks](../tests/test_literature_research.py).
 
+## Migrate an existing manuscript
+
+Use this path for an older workspace with `outline.json`, a citation map
+and a bibliography but no reading list. It works with an edited draft and
+existing refinement rounds. The migration runs offline without calling a
+catalog, a writing model or a TeX compiler.
+
+1. Preview the keys and decisions. This command leaves all files unchanged.
+
+   ```bash
+   work=work/paper1
+   python run_steps.py migrate-literature --workdir "$work"
+   ```
+
+2. Check each citation key, identifier, title and decision. The command
+   treats the old bibliography as a local library, checks it against the
+   citation map and author inputs, and applies the publication cutoff and
+   `citation_policy.yaml`. It checks citations in the template, raw draft and
+   current refinement against their own bibliographies. Resolve conflicts
+   before applying. Keep mandatory references and exclusions in the inputs.
+
+   When both sources list authors, migration compares them in order before
+   importing abstracts. It accepts common name formats such as `Ellen Davis`
+   and `{Davis}, Ellen`. Check disagreements, including initials versus full
+   names, against the paper and correct the source records before retrying.
+   The reading list retains custom BibTeX `@string` definitions so later
+   reviews can regenerate entries that use them.
+
+   If an older catalog export omitted a required identifier, confirm the
+   paper yourself. Supply the existing key and the DOI, ADS bibcode or arXiv
+   ID with `--bind`. For example, the following uses an invented ADS record.
+
+   ```bash
+   python run_steps.py migrate-literature --workdir "$work" --bind Atlas2020=2020ApJ...123..456A
+   ```
+
+3. Repeat the same command with `--apply`, including any verified bindings.
+
+   ```bash
+   python run_steps.py migrate-literature --workdir "$work" --apply
+   cat "$work/literature_agent_output/reading_list.md"
+   ```
+
+The command backs up the previous library and state in
+`history/migrate-literature_*/`, then writes a library-only reading list,
+citation map and bibliography under `literature_agent_output/`. The original
+inputs, manuscript files, working bibliography and previous rounds stay
+in place. A repeated migration leaves the reading list alone. Use
+`review-literature` for subsequent policy changes.
+
+Migration preserves citation permissions. Verify scientific support with
+`review-draft` and `citecheck`. If you have `literature_passages.json`,
+[replay the reviewed claims](literature-claims.md) with `literature --claims FILE`
+before writing or refining. A workspace that previously ran `research`
+and lost its reading list needs restoration from history.
+
 ## Supply papers at any time
 
 After `init`, work in the project's `raw_materials/` directory. The runner

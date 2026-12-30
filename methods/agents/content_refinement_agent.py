@@ -247,8 +247,8 @@ Respond in JSON format with the following structure:
         )
 
         opening_rule = (
-            "Keep the Introduction and Related Work marker lines and everything between "
-            "each pair unchanged. These sections have reviewed evidence. Apply edits elsewhere."
+            "Preserve the entire Introduction and Related Work from each heading to the next "
+            "section, including marker comments. Apply edits elsewhere."
             if self.protect_opening else ""
         )
         context_files = {

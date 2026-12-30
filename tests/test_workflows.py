@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from utils import citecheck
 
@@ -399,6 +400,88 @@ class OfflineWorkflow(unittest.TestCase):
         with patch("utils.llm_backend_utils.call_llm_with_text_prompt", return_value=good):
             self.assertEqual(main(args), 0)
         self.assertEqual(len(list((self.work / "logs").glob("*_summaries.status.json"))), 2)
+
+    def citation_workspace(self):
+        self.init()
+        folder = self.work / "latex_writeup"
+        (folder / "raw_draft_paper.tex").write_text(TEX + r" Other spectra \citep{B}.")
+        (folder / "references.bib").write_text(BIB + "\n@article{B, doi={10.1234/other}}")
+        return folder / "raw_draft_paper_citecheck.json"
+
+    def check_cli(self, *flags):
+        from pipeline.cli import main
+
+        def mock_llm(prompt, *args, **kwargs):
+            return {"parsed_response": model(prompt)}
+
+        with patch("utils.llm_backend_utils.call_llm_with_text_prompt", side_effect=mock_llm):
+            return main(["citecheck", "--workdir", str(self.work), "--corpus", str(self.root), *flags])
+
+    def test_unconfigured_publisher_warns_and_keeps_complete_report_on_retry(self):
+        from utils import step_problems
+
+        report = self.citation_workspace()
+        with patch("pipeline.verification.publish_results") as publish:
+            self.assertEqual(self.check_cli(), 0)
+            self.assertTrue(any("--no-publish" in p["message"] for p in step_problems.problems()))
+            publish.assert_not_called()
+        self.assertCountEqual([r["key"] for r in json.loads(report.read_text())["rows"]], ["A", "B"])
+        before = {p: p.read_bytes() for p in (report, report.with_suffix(".md"))}
+        self.assertEqual(self.check_cli("--no-publish", "--keys", "A"), 0)
+        partial = report.with_name("raw_draft_paper_partial_citecheck.json")
+        self.assertEqual([r["key"] for r in json.loads(partial.read_text())["rows"]], ["A"])
+        self.assertTrue(partial.with_suffix(".md").exists())
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_report_only_requires_an_existing_partial_report(self):
+        report = self.citation_workspace()
+        self.assertEqual(self.check_cli("--no-publish"), 0)
+        original = report.read_bytes()
+        with self.assertRaisesRegex(SystemExit, "omit --keys"):
+            self.check_cli("--report-only", "--keys", "A")
+        self.assertEqual(self.check_cli("--no-publish", "--keys", "A"), 0)
+        partial = report.with_name("raw_draft_paper_partial_citecheck.json")
+        partial.with_suffix(".md").unlink()
+        self.assertEqual(self.check_cli("--report-only", "--keys", "A"), 0)
+        self.assertTrue(partial.with_suffix(".md").is_file())
+        self.assertEqual(report.read_bytes(), original)
+
+    def test_publication_failure_keeps_verdicts_and_fixes(self):
+        report = self.citation_workspace()
+        fixes = [{"id": "f1", "key": "A", "old": TEX, "new": "Revised.", "status": "passes",
+                  "line": 1, "kind": "edit"}]
+
+        def fail(*args, **kwargs):
+            self.assertEqual(json.loads(report.read_text())["fixes"], fixes)
+            self.assertIn("Revised.", report.with_suffix(".md").read_text())
+            return subprocess.CompletedProcess([], 1, stderr="failed")
+
+        with (
+            patch("pipeline.verification.propose_edits", return_value=fixes),
+            patch("citations.publish.subprocess.run", side_effect=fail) as publisher,
+        ):
+            self.assertEqual(self.check_cli("--papertrail-python", sys.executable, "--propose-fixes"), 3)
+            publisher.assert_called_once()
+        data = json.loads(report.read_text())
+        self.assertEqual(data["fixes"], fixes)
+        self.assertEqual({r["key"]: r["verdict"] for r in data["rows"]},
+                         {"A": "supported", "B": "no_fulltext"})
+        self.assertFalse(data["published"])
+
+    def test_answer_links_survive_summary_failure(self):
+        report = self.citation_workspace()
+        receipt = {DOC: {"id": "answer-id"}}
+        for failed in (False, True):
+            with (
+                self.subTest(failed=failed),
+                patch("citations.publish.subprocess.run",
+                      return_value=subprocess.CompletedProcess([], 0, stdout=json.dumps(receipt))),
+                patch("pipeline.verification.publish_summaries",
+                      side_effect=RuntimeError("summary failure") if failed else None),
+            ):
+                self.assertEqual(self.check_cli("--papertrail-python", sys.executable), 3 if failed else 0)
+                self.assertEqual(json.loads(report.read_text())["published"], receipt)
+                self.assertIn("#answer=answer-id", report.with_suffix(".md").read_text())
 
     def test_citecheck_report_only_and_citefix(self):
         from unittest.mock import patch
