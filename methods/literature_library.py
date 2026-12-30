@@ -260,7 +260,10 @@ class Library:
         # an otherwise stable record. Do not restore an ID the author removed.
         title_changed = title_id(old) != title_id(paper)
         old_year = old["entry"].get("year") or old["entry"].get("date", "")[:4]
-        year_changed = old_year != (paper["year"] or paper["date"][:4])
+        year_changed = old_year != paper["year"]
+        if not old_year and paper["year"] == old["year"]:
+            # The author supplied the year already established by the catalog.
+            year_changed = False
         if old["ids"] and (title_changed or year_changed):
             raise ValueError(f"No shared identifier for {requested}. {hint}")
         if title_changed or year_changed:
@@ -277,6 +280,8 @@ class Library:
         return matches, direct
 
     def add(self, paper, source):
+        if not paper["year"] and paper.get("date"):
+            paper = {**paper, "year": paper["date"][:4]}
         ids = set(paper["ids"])
         matches = [k for k, p in self.papers.items() if ids.intersection(p["ids"])]
         direct = bool(matches)
@@ -353,6 +358,8 @@ class Library:
         for name in ("venue", "authors"):
             if not current.get(name) and paper.get(name):
                 current[name] = paper[name]
+        # The next catalog result can match by title and year in this same run.
+        _resolve_publication(current)
         return key
 
     def select(self, enrich=None):

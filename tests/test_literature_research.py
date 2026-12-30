@@ -564,6 +564,62 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("Late", current["papers"][key]["aliases"])
         self.assertEqual(len(current["papers"]), 6)
 
+    def test_title_only_discovery_uses_the_edited_year_before_selection(self):
+        bib = self.raw / "must_cite.bib"
+        entries = {
+            "Corrected": (2020, 2021),
+            "Different": (2021, 2020),
+        }
+
+        def records(index):
+            return "".join(
+                f"@article{{{key}, title={{Study {key}}}, year={years[index]}}}\n"
+                for key, years in entries.items()
+            )
+
+        original = bib.read_text()
+        bib.write_text(original + records(0))
+        self.discover(mode="library-only")
+        bib.write_text(original + records(1))
+        pages = read_json(CATALOG)
+        for key in entries:
+            pages["search"]["instrumental drift"].append(
+                {"title": f"Study {key}", "year": 2021, "doi": f"10.0000/{key.lower()}"}
+            )
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(pages))
+        research(self.work, mode="assisted", frozen=frozen)
+        for review in (False, True):
+            if review:
+                research(self.work, review=True)
+            papers = read_json(self.path)["papers"]
+            with self.subTest(review=review, key="Corrected"):
+                self.assertEqual(papers["Corrected"]["ids"], ["doi:10.0000/corrected"])
+                self.assertIn("Corrected", selection(self.work))
+            with self.subTest(review=review, key="Different"):
+                self.assertEqual(papers["Different"]["ids"], [])
+                self.assertIn("ambiguous identity", papers["Different"]["issues"])
+                self.assertNotIn("Different", selection(self.work))
+
+    def test_author_can_confirm_year_filled_by_a_title_match(self):
+        bib = self.raw / "must_cite.bib"
+        original = bib.read_text()
+        bib.write_text(original.replace("year = {2020},", ""))
+        pages = read_json(CATALOG)
+        pages["search"]["instrumental drift"].append(
+            {"title": "The calibration method", "year": 2020, "doi": "10.0000/calibration"}
+        )
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(pages))
+        research(self.work, mode="assisted", frozen=frozen)
+        self.assertEqual(selection(self.work)["Calibration"]["year"], 2020)
+        bib.write_text(original)
+        research(self.work, review=True)
+        self.assertEqual(selection(self.work)["Calibration"]["year"], 2020)
+        bib.write_text(original.replace("2020", "2019"))
+        with self.assertRaisesRegex(WorkspaceError, "No shared identifier"):
+            research(self.work, review=True)
+
     def test_catalog_dates_survive_offline_review_without_overriding_bibtex(self):
         config = self.work.config
         config["research_cutoff"] = "2026-12"

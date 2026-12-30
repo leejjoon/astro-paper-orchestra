@@ -116,7 +116,7 @@ SEARCH_TERM = re.compile(
 RESULT_LANGUAGE = re.compile(
     r"\b(?:we|our|this study|found|finds?|shows?|showed|shown|reveals?|revealed|"
     r"detect(?:s|ed|ion|ions)?|confirm(?:s|ed|ation)?|measures?|measured|"
-    r"demonstrates?|demonstrated|proves?|proved|is|are|was|were|has|have)\b",
+    r"demonstrates?|demonstrated|proves?|proved|observed|exhibits?|is|are|was|were|has|have)\b",
     re.IGNORECASE,
 )
 
@@ -277,7 +277,7 @@ def validate_reply(stage, value, schema, numbers, *, cutoff, repairs=None):
                 if SEARCH_TERM.search(prose):
                     if RESULT_LANGUAGE.search(prose):
                         raise rejected(stage, path, "unexpected_number")
-                    prose = SEARCH_TERM.sub("term", prose)
+                    prose = SEARCH_TERM.sub("term ", prose)
             if any(n not in numbers for n, _ in quantities(prose)):
                 raise rejected(stage, path, "unexpected_number")
             if key.endswith("_question") and not text.endswith("?"):
