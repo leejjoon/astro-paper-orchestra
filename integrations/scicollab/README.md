@@ -18,9 +18,12 @@ grants, upload replay, per-worker identities and capability approvals. The
 package version alone does not identify those changes. The local Paper
 Orchestra CLI has no SDK dependency.
 
-From the Paper Orchestra root, run the worker unit tests without credentials.
+From the Paper Orchestra root, install the test dependencies and run the worker
+unit tests without credentials. See [offline property tests](../../tests/README.md)
+for focused runs and failure replay.
 
 ```bash
+python -m pip install -r requirements-test.txt
 python -B -m unittest discover -s integrations/scicollab/tests -v
 ```
 
