@@ -241,6 +241,12 @@ files and convert them, or use it from a terminal (`papertrail inbox list`, `add
 which matches each file to its paper by DOI, and `convert`). Both ask before converting
 more than `convert_ask_above` (config.json, default 30) papers at once.
 
+Failed downloads are recorded in `<corpus>/sources/manifest.json` and skipped
+on later runs. After correcting a DOI or upgrading from an older version that
+misread lowercase arXiv DOIs, run
+`python run_steps.py fulltexts --workdir work/paper1 --retry-failed`.
+This preserves local EPUBs and PDFs and refreshes the wanted list.
+
 `citecheck` reads every cited paper's full text, never an abstract or the model's memory. Papers
 come from a [papertrail](https://github.com/leejjoon/papertrail) corpus (`refs_corpus` and
 `papertrail_python` in `<workdir>/config.json`). Publisher EPUB/PDF files are fetched directly

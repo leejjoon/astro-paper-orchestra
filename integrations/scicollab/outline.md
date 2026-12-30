@@ -35,6 +35,22 @@ The worker uses two serial calls bound to the same host model alias.
 
 The staged numeric check permits the exact configured `researchCutoff` month
 in literature fields. Its year and month do not become allowed measurements.
+In V3 and V3.1 the three introduction queries and both related-work queries
+and topic titles can also use these terms without a matching log value.
+
+- Survey and instrument names include `2MASS`, `2MRS`, `2dF`, `2dFGRS`,
+  `6dF`, `6dFGS` and `4MOST`.
+- The 21 cm spectral line needs context, as in `H I 21 cm`,
+  `21 cm neutral hydrogen surveys` or `21-cm emission`. A bare length
+  such as `21 cm aperture` still needs a source.
+
+The worker only masks these names during numeric validation and keeps
+the original wording. Phrases containing result language such as
+“we detected 21 cm emission” receive the usual numeric check. This is a
+keyword heuristic. Review the science and the proposed search terms.
+The worker checks the remaining numbers even inside these fields.
+For example, `2MASS sample 999` still needs evidence for 999. The exception
+does not apply to methods, questions, relevance, overview prose or the body.
 Other numbers in generated prose must occur in the experimental log. Both workers
 raise a non-retryable `OutlineValidation` error for invalid replies. Its details
 give the first failing field path and rule. Array indices start at zero. Unknown

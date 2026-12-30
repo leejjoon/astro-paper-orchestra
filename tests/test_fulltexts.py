@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -23,7 +24,9 @@ def response(status=200, content=b"", url="https://x", text=""):
 
 class ArxivOnly(unittest.TestCase):
     def setUp(self):
-        self.src = tempfile.mkdtemp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src = tmp.name
         mock.patch.object(ff.time, "sleep").start()
         self.addCleanup(mock.patch.stopall)
 
@@ -45,6 +48,30 @@ class ArxivOnly(unittest.TestCase):
                                "doi": "10.48550/arXiv.2507.06357"}], self.src)
         self.assertEqual(m["2025arXiv250706357L"]["status"], "ok")
 
+    def test_download_and_inbox_share_the_arxiv_identifier(self):
+        for key, suffix in enumerate(("arXiv.2507.06357", "arxiv.2507.06357", "ARXIV.astro-ph/0601234v2")):
+            paper = {"key": "A", "bibcode": str(key), "doi": "10.48550/" + suffix}
+            expected = suffix.split(".", 1)[1]
+            with mock.patch.object(ff, "_get", return_value=response(content=PDF)) as get:
+                manifest = ff.fetch_all([paper], self.src)
+                self.assertEqual(get.call_args.args[1], "https://arxiv.org/pdf/" + expected)
+                (wanted,) = ff.wanted_list([paper], manifest, lambda _: False, {})
+                self.assertEqual(wanted["links"]["arxiv"], "https://arxiv.org/abs/" + expected)
+                get.reset_mock()
+                ff.fetch_all([paper], self.src, retry_failed=True)
+                get.assert_not_called()
+                self.assertEqual(Path(self.src, f"{key}.pdf").read_bytes(), PDF)
+
+    def test_malformed_arxiv_doi_does_not_generate_links_or_requests(self):
+        for suffix in ("arxiv.", "bad", "arxiv.2507.06357/extra", "arxiv.2507.06357?x"):
+            paper = {"key": "A", "bibcode": "doi-A", "doi": "10.48550/" + suffix}
+            with mock.patch.object(ff, "_get") as get:
+                manifest = ff.fetch_all([paper], self.src, retry_failed=True)
+                get.assert_not_called()
+            (wanted,) = ff.wanted_list([paper], manifest, lambda _: False, {})
+            self.assertEqual(wanted["links"], {})
+            self.assertIn("Invalid arXiv DOI", wanted["reason"])
+
     def test_published_paper_never_goes_to_arxiv(self):
         urls = []
 
@@ -54,6 +81,7 @@ class ArxivOnly(unittest.TestCase):
         with mock.patch.object(ff, "_get", side_effect=get), mock.patch("builtins.print"):
             ff.fetch_all([{"key": "S", "bibcode": "2020A&A...600A...1S", "doi": "10.1051/x"}], self.src)
         self.assertFalse([u for u in urls if "arxiv" in u])
+        self.assertEqual(urls[0], "https://doi.org/10.1051/x")
 
 
 class Wanted(unittest.TestCase):

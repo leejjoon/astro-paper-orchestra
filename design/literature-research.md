@@ -159,6 +159,13 @@ Subsequent searches keep the selected mode. Explicit author decisions take
 precedence. Automatic matching is a keyword heuristic. Review relevance,
 method attribution and evidence yourself. The cutoff is exclusive. A paper
 from the cutoff year without a known month stays withheld for review.
+For example, with `--cutoff 2026-12`, a 2026 entry with `month = mar`
+qualifies and one with `month = dec` stays withheld. The library accepts
+BibTeX month macros, English month names and abbreviations, and numbers
+from 1 to 12 with an optional leading zero. An explicit `date` can supply
+the year or month (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`). Invalid or conflicting
+fields block the entry even if it is mandatory. Correct the source and
+run `review-literature` to check the change offline.
 
 Live `research` sends the outline's search directions, related-work queries,
 citation hints and any extra `--query` values to the configured ADS or

@@ -16,9 +16,9 @@ from ..schemas import Counts, FactcheckInput, FactcheckOutput
 
 
 def reports(draft: str, sources: dict[str, str]):
-    findings = check(draft, sources)
+    findings = check(draft, sources, detailed=True)
     leftovers = artifact_check(draft)
-    data = {"schemaVersion": 1, "findings": findings, "leftovers": leftovers}
+    data = {"schemaVersion": 2, "findings": findings, "leftovers": leftovers}
     markdown = format_report(findings, "draft.tex", sources, leftovers)
     return data, markdown.encode("utf-8"), Counts(findings=len(findings), leftovers=len(leftovers))
 

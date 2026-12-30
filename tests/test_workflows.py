@@ -513,6 +513,31 @@ class OfflineWorkflow(unittest.TestCase):
         (backup,) = (self.work / "history").glob("citefix_*/latex_writeup/raw_draft_paper.tex")
         self.assertEqual(backup.read_text(), TEX)
 
+    def test_fulltexts_retry_failed_normalized_arxiv_doi(self):
+        from methods.literature_inputs import identifier
+        from pipeline.cli import main
+        from utils import fulltext_fetch as ff
+
+        self.init()
+        doi = identifier("10.48550/arXiv.2507.06357").removeprefix("doi:")
+        bib = "@article{Li, doi={" + doi + "}}"
+        (self.work / "latex_writeup/references.bib").write_text(bib)
+        lit = self.work / "literature_agent_output"
+        lit.mkdir()
+        (lit / "citation_map.json").write_text('{"Li": {}}')
+        args = ["fulltexts", "--workdir", str(self.work), "--corpus", str(self.root)]
+        with patch.object(ff, "time"), patch.object(ff, "_get", return_value=None) as get:
+            main(args)
+            main(args)
+            self.assertEqual(get.call_count, 1)
+            get.return_value = unittest.mock.Mock(status_code=200, content=b"%PDF-" + b"x" * ff.MIN_BYTES)
+            main([*args, "--retry-failed"])
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(get.call_args.args[1], "https://arxiv.org/pdf/2507.06357")
+        (paper,) = json.loads((self.work / "wanted_fulltexts.json").read_text())["papers"]
+        self.assertEqual(paper["links"], {"arxiv": "https://arxiv.org/abs/2507.06357"})
+        self.assertTrue((self.root / "sources" / paper["file"]).is_file())
+
     def test_fulltexts_uses_same_index_as_standalone_checker(self):
         self.init()
         lit = self.work / "literature_agent_output"

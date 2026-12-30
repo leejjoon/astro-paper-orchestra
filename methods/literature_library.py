@@ -2,11 +2,57 @@
 
 import hashlib
 import re
+from datetime import date
 
 import bibtexparser
 from bibtexparser.bibdatabase import BibDatabase
 
 from .literature_inputs import identifier
+
+MONTHS = {
+    spelling: index
+    for index, name in enumerate((
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+    ), 1)
+    for spelling in (name, name[:3], str(index), f"{index:02d}")
+}
+MONTHS["sept"] = 9
+
+
+def publication_issue(paper, cutoff):
+    """Check the supplied date components without rewriting the author's BibTeX."""
+    year = paper["year"]
+    explicit = paper.get("date", "")
+    entry = paper.get("entry") or {}
+    month = None
+    if "month" in entry:
+        token = entry["month"].strip().casefold()
+        month = MONTHS.get(token.removesuffix(".") if token[:1].isalpha() else token)
+        if month is None:
+            return "invalid publication month"
+    if explicit:
+        match = re.fullmatch(r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?", explicit)
+        if not match:
+            return "invalid publication date"
+        explicit_year, explicit_month, day = match.groups()
+        try:
+            parsed = date(int(explicit_year), int(explicit_month or 1), int(day or 1))
+        except ValueError:
+            return "invalid publication date"
+        if explicit_year != year or (explicit_month and month and month != parsed.month):
+            return "conflicting publication dates"
+        if explicit_month:
+            month = parsed.month
+    if not year:
+        return "missing publication date"
+    if not re.fullmatch(r"[0-9]{4}", year) or year == "0000":
+        return "invalid publication year"
+    if year == cutoff[:4] and month is None:
+        return "unknown publication month in cutoff year"
+    if year > cutoff[:4] or (month and f"{year}-{month:02d}" >= cutoff):
+        return "cutoff conflict"
+    return None
 
 
 def catalog_paper(item):
@@ -255,7 +301,7 @@ class Library:
                     current.pop("abstract_source", None)
                     current["abstract"] = paper["abstract"]
                 for field in ("title", "year", "entry", "authors", "venue", "date"):
-                    if paper.get(field):
+                    if paper.get(field) or (field in ("date", "year") and paper.get("entry")):
                         current[field] = paper[field]
             current["author"] = True
             current["required"] |= paper.get("required", False)
@@ -302,15 +348,8 @@ class Library:
                 p["issues"].append("outside current author library")
             if not p["year"] and re.match(r"^\d{4}", p.get("date", "")):
                 p["year"] = p["date"][:4]
-            if not re.fullmatch(r"\d{4}", p["year"]):
-                p["issues"].append("missing publication date")
-            elif p.get("date") and re.match(r"^\d{4}-(0[1-9]|1[0-2])", p["date"]):
-                if p["date"][:4] != p["year"]:
-                    p["issues"].append("conflicting publication dates")
-                if p["date"][:7] >= self.cutoff:
-                    p["issues"].append("cutoff conflict")
-            elif p["year"] >= self.cutoff[:4]:
-                p["issues"].append("cutoff conflict or unknown publication month")
+            if issue := publication_issue(p, self.cutoff):
+                p["issues"].append(issue)
             excluded = explicit == "excluded" or (
                 not explicit
                 and p["author"]

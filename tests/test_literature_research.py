@@ -564,6 +564,54 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("Late", current["papers"][key]["aliases"])
         self.assertEqual(len(current["papers"]), 6)
 
+    def test_bibtex_publication_months_and_exclusive_cutoff(self):
+        config = self.work.config
+        config["research_cutoff"] = "2026-12"
+        Path(self.work.config_path).write_text(json.dumps(config))
+        bib = self.raw / "must_cite.bib"
+        fields = {
+            "March": "year=2026, month=mar",
+            "Named": "year=2026, month={September}",
+            "Numeric": "year=2026, month=3",
+            "Padded": "year=2026, month={09}",
+            "Exact": "date={2026-03-03}, month={Mar.}",
+            "Earlier": "year=2025",
+            "Boundary": "year=2026, month=dec",
+            "Later": "year=2027, month=jan",
+            "Unknown": "year=2026",
+            "NoYear": "month=mar",
+            "BadMonth": "year=2025, month=13",
+            "BadDate": "year=2026, date={2026-02-30}, month=feb",
+            "Conflict": "year=2026, date={2026-04}, month=mar",
+            "ConflictYear": "year=2025, date={2026-03}",
+        }
+        original = bib.read_text() + "".join(
+            f"@article{{{key}, title={{Study {key}}}, {value}}}\n" for key, value in fields.items()
+        )
+        bib.write_text(original)
+        self.discover(mode="library-only")
+        for review in (False, True):
+            if review:
+                research(self.work, review=True)
+            self.assertEqual(bib.read_text(), original)
+            self.assertEqual(
+                selection(self.work).keys() & fields.keys(),
+                {"March", "Named", "Numeric", "Padded", "Exact", "Earlier"},
+            )
+            data = read_json(self.path)
+            for key, reason in (
+                ("Boundary", "cutoff conflict"), ("Later", "cutoff conflict"),
+                ("Unknown", "unknown publication month"), ("NoYear", "missing publication date"),
+                ("BadMonth", "invalid publication month"), ("BadDate", "invalid publication date"),
+                ("Conflict", "conflicting publication dates"), ("ConflictYear", "conflicting publication dates"),
+            ):
+                self.assertIn(reason, " ".join(data["papers"][key]["issues"]))
+                self.assertIn(f"{key}: mandatory citation blocked", data["problems"])
+        bib.write_text(original.replace("month=mar", "month=dec").replace("month=13", "month=may"))
+        research(self.work, review=True)
+        self.assertNotIn("March", selection(self.work))
+        self.assertIn("BadMonth", selection(self.work))
+
     def test_automatic_conflicting_cutoff_and_missing_year(self):
         with (self.raw / "references.bib").open("a") as f:
             f.write(

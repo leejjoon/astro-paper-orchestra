@@ -9,7 +9,7 @@ from temporalio.exceptions import ApplicationError
 
 from integrations.scicollab.artifacts import MAX_SNAPSHOT, MAX_TEXT, ManuscriptTransport
 from integrations.scicollab.worker import Factcheck, FactcheckHost
-from utils.factcheck import format_report
+from utils.factcheck import check, format_report
 
 FIXTURE = Path(__file__).resolve().parents[3] / "design/examples/factcheck"
 
@@ -72,7 +72,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[0]["derived_from"], self.inputs)
         self.assertEqual(calls[1]["derived_from"], self.inputs)
         self.assertEqual(calls[2]["derived_from"], ["snapshot", reports["json"], reports["markdown"]])
-        expected = json.loads((FIXTURE / "expected.json").read_bytes())
+        expected = json.loads((FIXTURE / "expected-v2.json").read_bytes())
         self.assertEqual(json.loads(t.artifacts[reports["json"]]), expected)
         self.assertEqual(
             t.artifacts[reports["markdown"]].decode(),
@@ -83,6 +83,41 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                 expected["leftovers"],
             ),
         )
+
+    async def test_numerical_reasons_match_local_checker_and_keep_citation_advice_separate(self):
+        t = self.transport
+        log = "The velocity was +7.3 m/s."
+        t.artifacts["log"] = log.encode()
+        for value, reason in (
+            ("-9.5 m/s", "Value absent from supplied materials"),
+            ("-7.3 m/s", "Sign differs from supplied materials"),
+            ("7.3 km/s", "Unit differs from m/s"),
+            ("7.3 m/s", None),
+        ):
+            with self.subTest(value=value):
+                draft = "\\begin{document}\n" + rf"Velocity {value} \citep{{Atlas}}." + "\n\\end{document}"
+                t.artifacts["draft"] = draft.encode()
+                result = await self.execute()
+                bundle = json.loads(t.artifacts[result["bundleArtifactId"]])
+                self.assertEqual(bundle["schemaVersion"], 1)
+                self.assertEqual(bundle["counts"], {"findings": int(bool(reason)), "leftovers": 0})
+                data = json.loads(t.artifacts[bundle["reports"]["json"]])
+                report = t.artifacts[bundle["reports"]["markdown"]].decode()
+                self.assertEqual(data["schemaVersion"], 2)
+                self.assertEqual(data["findings"], check(draft, {"log": log}, detailed=True))
+                if reason:
+                    (row,) = data["findings"]
+                    self.assertEqual(row["issue"], reason)
+                    self.assertEqual(row["line"], 2)
+                    self.assertEqual(row["number"], value.split()[0])
+                    self.assertIn("Velocity", row["context"])
+                    self.assertIn("run citecheck", row["review"])
+                    self.assertIn(row["review"], report)
+                    self.assertIn("1 number to review", report)
+                    self.assertIn(f"| 2 | {row['number']} |", report)
+                else:
+                    self.assertEqual(data["findings"], [])
+                    self.assertIn("0 numbers to review", report)
 
     async def test_invalid_operation_is_sanitized(self):
         for bad in ["../path", "", "a" * 129, "secret?token", 1]:

@@ -44,6 +44,15 @@ def _is_pdf(data: bytes) -> bool:
     return data[:5] == b"%PDF-" and len(data) >= MIN_BYTES
 
 
+def _arxiv_id(doi: str) -> str | None:
+    """Extract a modern or legacy arXiv identifier from a case-normalized DOI."""
+    match = re.fullmatch(
+        r"10\.48550/arxiv\.((?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z.-]*/[0-9]{7})(?:v[1-9][0-9]*)?)",
+        doi, re.IGNORECASE,
+    )
+    return match[1] if match else None
+
+
 def _is_epub(path: str) -> bool:
     try:
         with zipfile.ZipFile(path) as z:
@@ -111,7 +120,10 @@ def fetch_all(papers: List[Dict], sources_dir: str, retry_failed: bool = False) 
     """papers: [{bibcode, doi, key}] -> manifest {bibcode: record}."""
     os.makedirs(sources_dir, exist_ok=True)
     manifest_path = os.path.join(sources_dir, "manifest.json")
-    manifest = json.load(open(manifest_path)) if os.path.exists(manifest_path) else {}
+    manifest = {}
+    if os.path.exists(manifest_path):
+        with open(manifest_path) as f:
+            manifest = json.load(f)
     session = requests.Session()
     for p in papers:
         bib, doi = p.get("bibcode"), p.get("doi")
@@ -137,8 +149,12 @@ def fetch_all(papers: List[Dict], sources_dir: str, retry_failed: bool = False) 
         if doi.startswith("10.48550/"):
             # ADS merges an e-print into its published version, so an arXiv DOI on the ADS
             # record means there is no published version: arXiv is the only version.
+            arxiv_id = _arxiv_id(doi)
+            if not arxiv_id:
+                rec.update(status="failed", reason="Invalid arXiv DOI. Check the bibliography.")
+                manifest[bib] = rec
+                continue
             rec["arxiv_only"] = True
-            arxiv_id = doi.split("arXiv.", 1)[-1]
             url = f"https://arxiv.org/pdf/{arxiv_id}"
             r = _get(session, url)
             if r is not None and r.status_code == 200 and _is_pdf(r.content):
@@ -195,14 +211,15 @@ def wanted_list(papers: List[Dict], manifest: Dict[str, Dict], has_fulltext, cit
         rec = manifest.get(bib, {}) if bib else {}
         meta = citation_map.get(p["key"], {})
         doi = p.get("doi")
-        arxiv_only = bool(rec.get("arxiv_only") or (doi or "").startswith("10.48550/"))
+        arxiv_id = _arxiv_id(doi or "")
+        arxiv_only = bool(arxiv_id)
         links = {}
-        if doi and not arxiv_only:
+        if doi and not doi.startswith("10.48550/"):
             links["publisher"] = f"https://doi.org/{doi}"
         if bib and not bib.startswith("doi-"):
             links["ads"] = f"https://ui.adsabs.harvard.edu/abs/{bib}/abstract"
-        if arxiv_only and doi:
-            links["arxiv"] = f"https://arxiv.org/abs/{doi.split('arXiv.', 1)[-1]}"
+        if arxiv_id:
+            links["arxiv"] = f"https://arxiv.org/abs/{arxiv_id}"
         out.append({
             "key": p["key"], "bibcode": bib, "doc_id": doc_id, "doi": doi,
             "title": meta.get("title", ""), "year": meta.get("year"),

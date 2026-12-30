@@ -46,7 +46,10 @@ Write the motivation and possible gap as open research questions ending in ?.
 Supply three different, specific introduction search queries. Group related work into two
 distinct topics. For each topic, identify a method or phenomenon, a limitation to investigate
 as an open question, a search query, and its relevance to the planned study.
-Use no new measurements, bibliographic details, or assertions that prior work is absent."""
+Use no new measurements, bibliographic details, or assertions that prior work is absent.
+Only in search queries and topic titles, retain relevant survey names such as 2MASS,
+2dFGRS, 6dFGS and 4MOST or spectral-line terms such as 21 cm neutral hydrogen.
+Use these as search terms only. Omit other numbers and dates."""
 )
 
 TOPIC = record(topic=TEXT, method=TEXT, limitation_question=TEXT, query=TEXT, relevance=TEXT)
@@ -85,7 +88,7 @@ The worker supplies the overview and applies the date cutoff. Only fill the requ
 fields. Use short keyword phrases for search queries and short noun phrases for topics.
 Make every query understandable on its own. Write one short sentence per other field.
 Keep each field under 30 words. Begin each question with a question word and end it with ?.
-Omit numbers, dates, filenames, record keys, citations and descriptions of supplied figures.
+Omit filenames, record keys, citations and descriptions of supplied figures.
 Treat possible research gaps as questions. Do not claim to have searched the literature."""
 )
 
@@ -93,6 +96,21 @@ INTERROGATIVE = re.compile(
     r"^(?:what|which|when|where|who|whose|why|how|is|are|was|were|can|could|do|does|did|"
     r"has|have|should|would)\s+\w",
     re.IGNORECASE,
+)
+
+# Only mask the name itself. A query can still contain an unsupported sample
+# size or measurement immediately after a legitimate search term.
+SEARCH_FIELDS = {"query_a", "query_b", "query_c", "first.query", "second.query", "first.topic", "second.topic"}
+SEARCH_TERM = re.compile(
+    r"(?<![\w.+−-])(?:2MASS|2MRS|2dF(?:GRS)?|6dF(?:GS)?|4MOST|"
+    r"(?:H\s*I|neutral\s+hydrogen)[\s-]+21(?:\s*|-)cm|"
+    r"21(?:\s*|-)cm(?=[\s-]+(?:neutral\s+hydrogen|hydrogen|H\s*I|line|emission|absorption|"
+    r"intensity\s+mapping|cosmology|tomography|reionization)\b))\b",
+    re.IGNORECASE,
+)
+# A statement about the authors' results is not a keyword phrase.
+RESULT_LANGUAGE = re.compile(
+    r"\b(?:we|our|measured|detected|confirmed|found|demonstrated|proved)\b", re.IGNORECASE
 )
 
 
@@ -245,6 +263,8 @@ def validate_reply(stage, value, schema, numbers, *, cutoff, repairs=None):
             if FILE.search(text):
                 raise rejected(stage, path, "filename")
             prose = date.sub(" ", text) if stage == RESEARCH_ID else text
+            if stage == RESEARCH_ID and path in SEARCH_FIELDS and not RESULT_LANGUAGE.search(prose):
+                prose = SEARCH_TERM.sub(" ", prose)
             if any(n not in numbers for n, _ in quantities(prose)):
                 raise rejected(stage, path, "unexpected_number")
             if key.endswith("_question") and not text.endswith("?"):
