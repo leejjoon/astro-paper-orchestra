@@ -159,6 +159,8 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
                 _, outline = await self.execute()
                 prompt = self.t.generate.await_args_list[-1].args[1]["messages"][0]["content"]
                 self.assertIn("2MASS", prompt)
+                self.assertIn("power spectrum", prompt)
+                self.assertIn("2026-10", prompt)
                 plan = outline["intro_related_work_plan"]
                 self.assertEqual(
                     plan["introduction_strategy"]["search_directions"],
@@ -167,6 +169,32 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
                 for source, topic in zip(("first", "second"), plan["related_work_strategy"]["subsections"]):
                     self.assertEqual(topic["subsection_title"], reply[source]["topic"])
                     self.assertEqual(topic["limitation_search_queries"], [reply[source]["query"]])
+
+    async def test_search_term_at_start_cannot_hide_a_number_or_assert_a_result(self):
+        # Coincidental log values are not evidence for a detection or a survey result.
+        self.t.artifacts["experimentalLog"] = b"Compared 2 methods on 21 records."
+        for host in (StagedOutlineHost, StagedOutline31Host):
+            self.host = host(self.t, "test")
+            for text in (
+                "2MASS 999. Photometric sample",
+                "2MASS 999) sources",
+                "2MASS\n999) sources",
+                "The target shows 21 cm emission",
+                "This study detects 21 cm absorption",
+                "Detection of 21 cm emission",
+                "Our 2MASS results",
+            ):
+                with self.subTest(host=host, text=text):
+                    reply = research()
+                    if host is StagedOutline31Host:
+                        del reply["overview"]
+                    reply["query_a"] = text
+                    self.t.generate.side_effect = [generation(body()), generation(reply)]
+                    with self.assertRaises(ApplicationError) as caught:
+                        await self.execute()
+                    self.assertEqual(tuple(caught.exception.details), ("query_a", "unexpected_number"))
+                    self.assertNotIn(text, str(caught.exception))
+                    self.t.write_artifact_bytes.assert_not_awaited()
 
     async def test_search_terms_cannot_hide_numbers_or_escape_into_claims(self):
         self.t.artifacts["experimentalLog"] = b"Compared sky subtraction methods."

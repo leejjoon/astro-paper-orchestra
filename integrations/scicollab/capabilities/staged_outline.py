@@ -38,18 +38,26 @@ in ? about a missing detail that must be resolved for this section, or an empty 
 is needed. If a section has no records, ask what is needed for that section."""
 )
 
+SURVEYS = ("2MASS", "2MRS", "2dF", "2dFGRS", "6dF", "6dFGS", "4MOST")
+LINE_CONTEXTS = (
+    "neutral hydrogen", "hydrogen", "H I", "HI", "line", "emission", "absorption",
+    "intensity mapping", "cosmology", "tomography", "reionization", "signal", "power spectrum",
+)
+
 RESEARCH = (
     CONTEXT
-    + """
-Propose a literature search through {cutoff}. No search has been performed.
+    + f"""
+Propose a literature search through {{cutoff}}. No search has been performed.
 Write the motivation and possible gap as open research questions ending in ?.
 Supply three different, specific introduction search queries. Group related work into two
 distinct topics. For each topic, identify a method or phenomenon, a limitation to investigate
 as an open question, a search query, and its relevance to the planned study.
 Use no new measurements, bibliographic details, or assertions that prior work is absent.
-Only in search queries and topic titles, retain relevant survey names such as 2MASS,
-2dFGRS, 6dFGS and 4MOST or spectral-line terms such as 21 cm neutral hydrogen.
-Use these as search terms only. Omit other numbers and dates."""
+Use only keyword phrases in queries and topic titles. In these fields alone, the allowed
+numeric survey and instrument names are {", ".join(SURVEYS)}.
+For spectral lines use 21 cm followed by one of {", ".join(LINE_CONTEXTS)}.
+H I 21 cm and neutral hydrogen 21 cm are also allowed.
+Avoid claims of detection or results. Omit other numbers and dates."""
 )
 
 TOPIC = record(topic=TEXT, method=TEXT, limitation_question=TEXT, query=TEXT, relevance=TEXT)
@@ -98,19 +106,18 @@ INTERROGATIVE = re.compile(
     re.IGNORECASE,
 )
 
-# Only mask the name itself. A query can still contain an unsupported sample
-# size or measurement immediately after a legitimate search term.
 SEARCH_FIELDS = {"query_a", "query_b", "query_c", "first.query", "second.query", "first.topic", "second.topic"}
 SEARCH_TERM = re.compile(
-    r"(?<![\w.+−-])(?:2MASS|2MRS|2dF(?:GRS)?|6dF(?:GS)?|4MOST|"
+    rf"(?<![\w.+−-])(?:{'|'.join(SURVEYS)}|"
     r"(?:H\s*I|neutral\s+hydrogen)[\s-]+21(?:\s*|-)cm|"
-    r"21(?:\s*|-)cm(?=[\s-]+(?:neutral\s+hydrogen|hydrogen|H\s*I|line|emission|absorption|"
-    r"intensity\s+mapping|cosmology|tomography|reionization)\b))\b",
+    rf"21(?:\s*|-)cm(?=[\s-]+(?:{'|'.join(LINE_CONTEXTS)})\b))\b",
     re.IGNORECASE,
 )
-# A statement about the authors' results is not a keyword phrase.
 RESULT_LANGUAGE = re.compile(
-    r"\b(?:we|our|measured|detected|confirmed|found|demonstrated|proved)\b", re.IGNORECASE
+    r"\b(?:we|our|this study|found|finds?|shows?|showed|shown|reveals?|revealed|"
+    r"detect(?:s|ed|ion|ions)?|confirm(?:s|ed|ation)?|measures?|measured|"
+    r"demonstrates?|demonstrated|proves?|proved|is|are|was|were|has|have)\b",
+    re.IGNORECASE,
 )
 
 
@@ -262,9 +269,15 @@ def validate_reply(stage, value, schema, numbers, *, cutoff, repairs=None):
                 raise rejected(stage, path, "too_long")
             if FILE.search(text):
                 raise rejected(stage, path, "filename")
-            prose = date.sub(" ", text) if stage == RESEARCH_ID else text
-            if stage == RESEARCH_ID and path in SEARCH_FIELDS and not RESULT_LANGUAGE.search(prose):
-                prose = SEARCH_TERM.sub(" ", prose)
+            prose = date.sub("cutoff", text) if stage == RESEARCH_ID else text
+            if stage == RESEARCH_ID and path in SEARCH_FIELDS:
+                # A query is one phrase, even when the model wraps it. Retain a
+                # word so "2MASS 999)" cannot turn into a leading list marker.
+                prose = " ".join(prose.split())
+                if SEARCH_TERM.search(prose):
+                    if RESULT_LANGUAGE.search(prose):
+                        raise rejected(stage, path, "unexpected_number")
+                    prose = SEARCH_TERM.sub("term", prose)
             if any(n not in numbers for n, _ in quantities(prose)):
                 raise rejected(stage, path, "unexpected_number")
             if key.endswith("_question") and not text.endswith("?"):
