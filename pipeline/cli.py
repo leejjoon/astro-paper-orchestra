@@ -224,7 +224,7 @@ def parser():
     sp.add_argument(
         "--papertrail-python", help="papertrail's Python (default: papertrail_python in config.json)."
     )
-    sp.add_argument("--keys", nargs="*", help="Check only these citation keys.")
+    sp.add_argument("--keys", nargs="*", help="Check these keys and save a separate _partial_citecheck report.")
     sp.add_argument("--extra-claims", help="JSON list of extra claims (controls) to check.")
     sp.add_argument("--label", help="Suffix for the report file names.")
     sp.add_argument("--no-publish", action="store_true", help="Do not store answers in papertrail.")

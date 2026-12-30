@@ -251,7 +251,15 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
 - The report (`<draft>_citecheck.md`) ends with a "Supporting evidence" section. For each
   citation it gives the draft sentence and every quote with its section, paragraph id and page
   in the cited paper.
-- Verdicts are also stored as papertrail answers, so the quotes are clickable in its reader.
+- The checker saves local reports before publishing answers to Papertrail. Set
+  `papertrail_python` in the workspace config to publish clickable quotes or
+  pass `--no-publish` for a local run. Missing configuration gives a warning
+  and keeps the run local. A failed publication returns exit code 3 and
+  leaves the local reports and proposed fixes available.
+- A retry with `--keys A B` writes `<draft>_partial_citecheck.md` and its JSON
+  sibling. With `--label retry` the prefix becomes `<draft>_retry_partial`.
+  Use `review-draft --cite-report PATH` or `citefix --report PATH` to select
+  that JSON file. Run a complete check again to include the cached results.
 - `--propose-fixes` drafts a minimal edit for each flagged citation and re-checks it with a full
   read. `citefix --apply` applies the ones you choose. Unapplied proposals survive later runs.
   Read each one before applying it: the re-check asks whether the cited paper supports the new
