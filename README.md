@@ -164,6 +164,11 @@ See the [materials worker](integrations/scicollab/materials.md) and
 
 #### Choosing papers before drafting
 
+If your workspace already has a draft and a citation map but no reading list,
+[preview the offline migration](design/literature-research.md#migrate-an-existing-manuscript)
+with `python run_steps.py migrate-literature --workdir work/paper1` before running
+discovery. Review the keys, then repeat with `--apply` to keep the existing prose.
+
 Bring your own BibTeX library and use `research --mode library-only` to skip discovery.
 The default assisted mode keeps discovered papers pending until you approve them.
 Add `--enrich-abstracts` to look up missing abstracts by DOI in ADS and then

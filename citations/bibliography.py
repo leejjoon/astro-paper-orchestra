@@ -35,6 +35,11 @@ def _entries(bib_text: str):
         yield key, {"key": key, "bibcode": bibcode, "doi": doi}, entry.strip()
 
 
+def bib_entry_texts(bib_text: str) -> dict[str, str]:
+    """Exact entry text for imports, using the same boundaries as the identity check."""
+    return {key: text for key, _, text in _entries(bib_text)}
+
+
 def bib_identities(bib_text: str) -> dict[str, PaperIdentity]:
     """Bind unique keys to an ADS/DOI identifier or to the individual entry."""
     identities = {}

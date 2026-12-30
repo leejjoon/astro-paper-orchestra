@@ -22,16 +22,20 @@ def refine(work: Workspace, *, model=None, rounds=1, from_tex=None, review_model
     src_tex = osp.abspath(from_tex) if from_tex else work.latest_draft()
     require(src_tex, "Input .tex for refinement not found.")
 
+    # Match the bibliography fallback in copy_build_files before creating a round.
+    base = osp.dirname(src_tex)
+    bib_dir = base if osp.isfile(osp.join(base, "references.bib")) else work.latex
+    binding = check_manuscript(work, src_tex, bib_dir=bib_dir)
+
     n = work.last_round_number() + 1
     round_dir = osp.join(work.refine_dir, f"round_{n}")
     # A partial or rejected round remains inspectable but cannot become the
     # default input to review, verification or the next refinement.
     candidate = osp.join(work.refine_dir, f"candidate_{uuid.uuid4().hex}")
     print(f" >> Refinement round {n}: input {src_tex}, staging in {candidate}")
-    copy_build_files(work, osp.dirname(src_tex), candidate)
+    copy_build_files(work, base, candidate)
     input_tex = osp.join(candidate, "input_paper.tex")
     shutil.copy(src_tex, input_tex)
-    binding = check_manuscript(work, input_tex)
 
     t0 = time.time()
     review_model = review_model or cfg.get("review_model") or model

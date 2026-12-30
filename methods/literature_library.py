@@ -131,6 +131,7 @@ class Library:
         self.mode = mode
         self.cutoff = cutoff
         self.problems = []
+        self.evidence_warnings = []
         self.papers = {}
         self.changes = []
         self.active = set()
@@ -274,6 +275,9 @@ class Library:
         unused = set(self.policy.papers)
         for key, p in self.papers.items():
             old = self.previous.get(key, {})
+            # A migrated bibliography remains a local source on later reviews.
+            if any(s["origin"] == "legacy" for s in p["sources"]):
+                p["author"] = True
             names = set(p["aliases"] + p["ids"])
             unused -= names
             rules = [self.policy.papers[n] for n in sorted(names) if n in self.policy.papers]
@@ -341,7 +345,7 @@ class Library:
                 if not p["eligible"]:
                     self.problems.append(f"{key}: mandatory citation blocked")
                 elif not p["abstract"] and not p["pdf"]:
-                    self.problems.append(f"{key}: mandatory citation needs supporting evidence")
+                    self.evidence_warnings.append(f"{key}: mandatory citation needs supporting evidence")
             if old:
                 for field in (
                     "title",
@@ -364,6 +368,7 @@ class Library:
 
 def writer_files(papers):
     database = BibDatabase()
+    preserved = []
     citation_map = {}
     for key, p in sorted(papers.items()):
         if not p["eligible"]:
@@ -384,7 +389,12 @@ def writer_files(papers):
         if "arxiv" in ids:
             entry.setdefault("eprint", ids["arxiv"])
             entry.setdefault("archiveprefix", "arXiv")
-        database.entries.append(entry)
+        original = p.get("legacy_entry")
+        if original and original["fields"] == p["entry"] and original["ids"] == p["ids"]:
+            # Identifier-free keys use the byte-level identity of the entry.
+            preserved.append(original["text"])
+        else:
+            database.entries.append(entry)
         citation_map[key] = {
             "citation_key": key,
             "title": p["title"],
@@ -399,4 +409,7 @@ def writer_files(papers):
         }
         if "abstract_source" in p:
             citation_map[key]["abstract_source"] = p["abstract_source"]
-    return citation_map, bibtexparser.dumps(database)
+    bib = bibtexparser.dumps(database)
+    if preserved:
+        bib += "\n\n".join(preserved) + "\n"
+    return citation_map, bib
