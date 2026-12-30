@@ -418,6 +418,7 @@ def prepare_library(
         "outline": outline,
         "requests": previous["requests"] if review else catalog.requests,
         "papers": library.papers,
+        "legacy_strings": previous.get("legacy_strings", {}),
         "problems": library.problems,
         "changes": library.changes,
         "search_problems": search_problems,
@@ -427,7 +428,7 @@ def prepare_library(
 def save_library(work, data, *, migrate=False):
     path = reading_list(work)
     papers = data["papers"]
-    citation_map, bib = writer_files(papers)
+    citation_map, bib = writer_files(data)
     if data["fingerprint"] != fingerprint(work):
         raise WorkspaceError("Library inputs changed during discovery. Run research again.")
     if migrate:
@@ -470,7 +471,7 @@ def selection(work):
         check_exclusions(load_policy(Path(work.materials)), data["papers"])
     except (ValueError, yaml.YAMLError) as exc:
         raise WorkspaceError(f"Check the library inputs. {exc}") from exc
-    allowed, bib = writer_files(data["papers"])
+    allowed, bib = writer_files(data)
     require(work.citation_map, "Run review-literature to rebuild the citation map.")
     require(path.parent / "references.bib", "Run review-literature to rebuild the bibliography.")
     if (

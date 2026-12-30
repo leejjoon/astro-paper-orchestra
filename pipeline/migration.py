@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+from bibtexparser.customization import splitname
+from bibtexparser.latexenc import latex_to_unicode
+
 from citations.bibliography import bib_entry_texts, bib_identities, changed_references
 from methods.literature_inputs import Policy, bib_entries, identifier
 from methods.literature_library import Library, compatible_ids, title_id, writer_files
@@ -17,6 +20,20 @@ from .research import (
     selection,
 )
 from .workspace import WorkspaceError, require
+
+
+def _author_names(authors):
+    """Compare ordered BibTeX names in both 'Given Family' and 'Family, Given' form."""
+    names = []
+    for author in authors:
+        parts = splitname(latex_to_unicode(author), strict_mode=False)
+        names.append(
+            tuple(
+                " ".join(parts.get(field, [])).casefold().replace(".", "")
+                for field in ("von", "last", "jr", "first")
+            )
+        )
+    return names
 
 
 def _legacy_papers(work, bindings):
@@ -39,7 +56,8 @@ def _legacy_papers(work, bindings):
         extra_ids[key] = ref
 
     library = Library({}, Policy(), "library-only", work.config["research_cutoff"])
-    for paper in bib_entries(bib, library.problems):
+    strings = {}
+    for paper in bib_entries(bib, library.problems, strings=strings):
         key = paper["key"]
         if key not in identities or key in library.papers:
             raise WorkspaceError(f"Duplicate or unreadable BibTeX key {key} in {bib}.")
@@ -53,6 +71,15 @@ def _legacy_papers(work, bindings):
             raise WorkspaceError(f"Conflicting titles for {key} in the citation map and bibliography.")
         if row.get("year") and paper["year"] and str(row["year"]) != paper["year"]:
             raise WorkspaceError(f"Conflicting years for {key}.")
+        authors = row.get("authors", [])
+        if not isinstance(authors, list) or any(
+            not isinstance(name, str) or not name.strip() for name in authors
+        ):
+            raise WorkspaceError(f"Expected a list of authors for {key} in the citation map.")
+        if authors and paper["authors"] and _author_names(authors) != _author_names(paper["authors"]):
+            raise WorkspaceError(f"Conflicting authors for {key} in the citation map and bibliography.")
+        if not paper["authors"]:
+            paper["authors"] = authors
         ids = set(paper["ids"])
         for value in (row.get("doi"), row.get("bibcode"), row.get("arxiv"), extra_ids.get(key)):
             if not value:
@@ -84,7 +111,7 @@ def _legacy_papers(work, bindings):
         raise WorkspaceError("Missing legacy bibliography entries for " + ", ".join(sorted(missing)))
     if not library.papers:
         raise WorkspaceError(f"No papers to migrate in {bib}.")
-    return library.papers
+    return library.papers, strings
 
 
 def _validate(work, previous, data, allowed, bib):
@@ -93,7 +120,7 @@ def _validate(work, previous, data, allowed, bib):
         if (
             title_id(old) != title_id(current)
             or old["year"] != current["year"]
-            or (not old["ids"] and old["authors"] and old["authors"] != current["authors"])
+            or (old["authors"] and _author_names(old["authors"]) != _author_names(current["authors"]))
         ):
             raise WorkspaceError(f"Resolve the conflicting author entry for {key} before migration.")
         if (
@@ -129,16 +156,17 @@ def migrate_literature(work, *, apply=False, bind=()):
     require(work.outline, "Restore the manuscript outline before migrating.")
     require(work.citation_map, "No previous citation map. Run research for a new workspace.")
     try:
-        previous = _legacy_papers(work, bind)
+        previous, strings = _legacy_papers(work, bind)
         prior = {
             "mode": "library-only",
             "outline": read_json(work.outline),
             "papers": previous,
+            "legacy_strings": strings,
             "requests": [],
             "search_problems": [],
         }
         data = prepare_library(work, prior, review=True, migrate=True)
-        allowed, bib = writer_files(data["papers"])
+        allowed, bib = writer_files(data)
     except (OSError, ValueError) as exc:
         raise WorkspaceError(f"Cannot migrate the library. {exc}") from exc
 

@@ -366,8 +366,11 @@ class Library:
             self.problems.append(f"Unresolved policy key {name}")
 
 
-def writer_files(papers):
+def writer_files(data):
+    papers = data["papers"]
     database = BibDatabase()
+    # Imported entries retain their original macro references across reviews.
+    database.strings.update(data.get("legacy_strings", {}))
     preserved = []
     citation_map = {}
     for key, p in sorted(papers.items()):

@@ -67,6 +67,13 @@ catalog, a writing model or a TeX compiler.
    current refinement against their own bibliographies. Resolve conflicts
    before applying. Keep mandatory references and exclusions in the inputs.
 
+   When both sources list authors, migration compares them in order before
+   importing abstracts. It accepts common name formats such as `Ellen Davis`
+   and `{Davis}, Ellen`. Check disagreements, including initials versus full
+   names, against the paper and correct the source records before retrying.
+   The reading list retains custom BibTeX `@string` definitions so later
+   reviews can regenerate entries that use them.
+
    If an older catalog export omitted a required identifier, confirm the
    paper yourself. Supply the existing key and the DOI, ADS bibcode or arXiv
    ID with `--bind`. For example, the following uses an invented ADS record.

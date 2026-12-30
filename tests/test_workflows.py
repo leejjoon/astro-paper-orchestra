@@ -433,6 +433,19 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertTrue(partial.with_suffix(".md").exists())
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
+    def test_report_only_requires_an_existing_partial_report(self):
+        report = self.citation_workspace()
+        self.assertEqual(self.check_cli("--no-publish"), 0)
+        original = report.read_bytes()
+        with self.assertRaisesRegex(SystemExit, "omit --keys"):
+            self.check_cli("--report-only", "--keys", "A")
+        self.assertEqual(self.check_cli("--no-publish", "--keys", "A"), 0)
+        partial = report.with_name("raw_draft_paper_partial_citecheck.json")
+        partial.with_suffix(".md").unlink()
+        self.assertEqual(self.check_cli("--report-only", "--keys", "A"), 0)
+        self.assertTrue(partial.with_suffix(".md").is_file())
+        self.assertEqual(report.read_bytes(), original)
+
     def test_publication_failure_keeps_verdicts_and_fixes(self):
         report = self.citation_workspace()
         fixes = [{"id": "f1", "key": "A", "old": TEX, "new": "Revised.", "status": "passes",

@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 import bibtexparser
 import yaml
-from bibtexparser.bibdatabase import UndefinedString
+from bibtexparser.bibdatabase import COMMON_STRINGS, UndefinedString
 from bibtexparser.bparser import BibTexParser
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
@@ -70,7 +70,7 @@ def identifier(value):
     return None
 
 
-def bib_entries(path, problems):
+def bib_entries(path, problems, *, strings=None):
     parser = BibTexParser(ignore_nonstandard_types=False, common_strings=True)
     raw = path.read_text()
     try:
@@ -81,6 +81,11 @@ def bib_entries(path, problems):
         raise ValueError(f"{path.name}: no readable BibTeX entries")
     if any(comment.lstrip().startswith("@") for comment in database.comments):
         raise ValueError(f"{path.name}: malformed BibTeX entry")
+    if strings is not None:
+        # The parser expands concatenated values. Exclude its implicit month names.
+        strings.update(
+            (name, value) for name, value in database.strings.items() if COMMON_STRINGS.get(name) != value
+        )
     for entry in database.entries:
         key = entry["ID"]
         if not KEY.fullmatch(key):

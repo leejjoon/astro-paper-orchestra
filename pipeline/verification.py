@@ -152,6 +152,12 @@ def citecheck(
     if keys:
         stem += "_partial"
     report_path = Path(stem + "_citecheck.json")
+    if report_only:
+        require(
+            report_path,
+            "Run citecheck with these keys first or omit --keys to refresh the complete report."
+            if keys else "Run citecheck first or check the report label.",
+        )
     base_url = os.environ.get("WEBAPP_BASE_URL", "http://127.0.0.1:8000")
     with Corpus(work.corpus_root(corpus)) as library:
         if report_only:

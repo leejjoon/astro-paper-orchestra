@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from methods.literature_inputs import bib_entries
 from pipeline import Workspace, WorkspaceError, drafting
 from pipeline.cli import main
 from pipeline.migration import migrate_literature
@@ -74,6 +75,53 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(main(["migrate-literature", "--workdir", self.work.root, *args]), 0)
         return output.getvalue()
 
+    def replace_bibliographies(self, text):
+        for path in (
+            self.source,
+            Path(self.work.latex, "references.bib"),
+            self.latest.with_name("references.bib"),
+        ):
+            path.write_text(text)
+
+    def test_conflicting_map_authors_block_transfer_of_abstract(self):
+        self.replace_bibliographies(
+            self.bib.replace(
+                "title={Comparison survey}", "title={Comparison survey}, author={{Davis}, Ellen}"
+            )
+        )
+        self.mapping["Other"].update(year=2019, abstract="A survey result.")
+        for authors in (["Smith, John"], ["Davis, John"], ["Davis, Ellen", "Smith, John"], "Davis"):
+            with self.subTest(authors=authors):
+                self.mapping["Other"]["authors"] = authors
+                Path(self.work.citation_map).write_text(json.dumps(self.mapping))
+                before = self.files()
+                for apply in (False, True):
+                    with self.assertRaisesRegex(WorkspaceError, "authors.*Other"):
+                        migrate_literature(self.work, apply=apply)
+                    self.assertEqual(before, self.files())
+
+        self.mapping["Other"]["authors"] = ["Ellen Davis"]
+        Path(self.work.citation_map).write_text(json.dumps(self.mapping))
+        self.cli("--apply")
+        self.assertEqual(selection(self.work)["Other"]["abstract"], "A survey result.")
+
+    def test_string_definitions_survive_migration_and_review(self):
+        bib = '@string{short = "Test"}\n@string{mag = short # " Journal"}\n' + self.bib.replace(
+            "title={Comparison survey}", "title={Comparison survey}, journal=mag"
+        )
+        self.replace_bibliographies(bib)
+        self.cli("--apply")
+        first = self.source.read_bytes()
+        for review in (False, True):
+            if review:
+                research(self.work, review=True)
+            self.assertEqual(self.source.read_bytes(), first)
+            self.assertEqual(selection(self.work)["Other"]["venue"], "Test Journal")
+            imported = {paper["key"]: paper for paper in bib_entries(self.source, [])}
+            self.assertEqual(imported["Other"]["venue"], "Test Journal")
+            drafting.check_manuscript(self.work, self.latest)
+        self.assertEqual(self.latest.with_name("references.bib").read_text(), bib)
+
     def test_adopt_and_continue_without_generation(self):
         w = self.work
         before = self.files()
@@ -124,12 +172,7 @@ class MigrationTests(unittest.TestCase):
             refine(w)
 
     def test_missing_identifier_requires_verified_binding(self):
-        for path in (
-            self.source,
-            Path(self.work.latex, "references.bib"),
-            self.latest.with_name("references.bib"),
-        ):
-            path.write_text(self.bib.replace("adsurl=", "note="))
+        self.replace_bibliographies(self.bib.replace("adsurl=", "note="))
         before = self.files()
         with self.assertRaisesRegex(WorkspaceError, "--bind"):
             migrate_literature(self.work, apply=True)

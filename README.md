@@ -263,6 +263,8 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
   leaves the local reports and proposed fixes available.
 - A retry with `--keys A B` writes `<draft>_partial_citecheck.md` and its JSON
   sibling. With `--label retry` the prefix becomes `<draft>_retry_partial`.
+  Use `--report-only --keys A B` to refresh the saved partial report.
+  Omit `--keys` to refresh the complete report. Neither command calls a model.
   Use `review-draft --cite-report PATH` or `citefix --report PATH` to select
   that JSON file. Run a complete check again to include the cached results.
 - `--propose-fixes` drafts a minimal edit for each flagged citation and re-checks it with a full
