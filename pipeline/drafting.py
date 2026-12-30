@@ -216,20 +216,20 @@ def opening_id(work):
 
 def check_opening(work, path):
     """Keep the verified opening intact when the body writer fills other sections."""
-    from methods.literature_claims import section_spans
-
-    def sections(file):
-        tex = Path(file).read_text()
-        try:
-            return [" ".join(tex[a:b].split()) for a, b in section_spans(tex).values()]
-        except ValueError as exc:
-            raise WorkspaceError(f"Cannot verify the literature sections. {exc}") from exc
+    from methods.literature_claims import reviewed_sections
 
     original = Path(work.lit_dir) / "updated_template.tex"
     require(original, "Rerun literature to rebuild the opening.")
-    if sections(path) != sections(original):
+    try:
+        expected = reviewed_sections(original.read_text())
+        actual = reviewed_sections(Path(path).read_text())
+    except ValueError as exc:
+        raise WorkspaceError(f"Cannot verify the literature sections. {exc}") from exc
+    changed = [name for name in expected if actual[name] != expected[name]]
+    if changed:
         raise WorkspaceError(
-            "Opening changed. Update literature_draft.json and rerun literature with --claims."
+            f"Opening changed in {', '.join(changed)}. "
+            "Update literature_draft.json and rerun literature with --claims."
         )
 
 

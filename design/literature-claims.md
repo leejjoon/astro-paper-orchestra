@@ -127,6 +127,11 @@ contains manual edits and `literature_agent_output/updated_template.tex`
 holds the previous generated version. Revise linked sentences through the
 claim file to keep their evidence current. Both `write` and `refine` check the opening, the
 selection and the bibliography used by the draft before and after generation.
+The check covers each full `\section{Introduction}` and `\section{Related Work}`,
+including the space between its heading and first marker and after its last
+marker up to the next section. Keep the headings and both marker pairs in
+place. Whitespace changes are allowed. If `review-draft` flags an opening
+change, revise the claims and rerun `literature --claims` before continuing.
 Changes to passages or author records require a fresh literature run.
 
 A successful `write` makes the new raw draft current. Earlier rounds stay

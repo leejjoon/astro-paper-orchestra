@@ -484,7 +484,7 @@ def grounded_opening(work, agent, outline, papers, claims):
             work.config["idea_filename"],
             work.config["experimental_log_filename"],
         )
-        grounding.section_spans(context["template.tex"])
+        grounding.reviewed_sections(context["template.tex"])
         draft = read_json(claims) if claims else agent.draft_claims(outline, sources, papers)
         latex, review = grounding.render(context["template.tex"], draft, sources, papers)
     except ValidationError as exc:

@@ -429,6 +429,58 @@ class LiteratureClaimTests(unittest.TestCase):
                     original = original[:a] + original[b:]
                 self.assertEqual(original, filled)
 
+    def test_entire_opening_is_protected_across_templates(self):
+        for path in (ROOT / "templates").glob("*/template.tex"):
+            self.template.write_text(path.read_text())
+            Path(self.work.template_skeleton).write_text(path.read_text())
+            self.assertEqual(self.replay(), 0)
+            text = self.template.read_text()
+            for name, (a, b) in section_spans(text).items():
+                heading = "\\section{" + name + "}"
+                begin = text.index(heading) + len(heading)
+                after = text.index("\n", b + 1)
+                edits = (
+                    text[:begin] + "\nA new claim." + text[begin:],
+                    text[:after] + "\n% \\section{Fake}\nA new claim." + text[after:],
+                    text[:a] + "\n" + text[b:after] + text[a:b] + text[after:],
+                    text.replace(heading, "% " + heading),
+                )
+                for index, changed in enumerate(edits):
+                    with self.subTest(template=path.parent.name, section=name, edit=index):
+                        self.template.write_text(changed)
+                        with self.assertRaisesRegex(WorkspaceError, name):
+                            drafting.check_opening(self.work, self.template)
+            self.template.write_text(text.replace("Our simulated", "Our  \n simulated")
+                                      .replace(r"\end{document}", "Body edit.\n" + r"\end{document}"))
+            drafting.check_opening(self.work, self.template)
+
+    def test_added_paragraph_blocks_promotion_and_withholds_opening(self):
+        self.assertEqual(self.replay(), 0)
+        text = self.template.read_text()
+        changed = text.replace(r"\section{Related Work}",
+                               "We confirmed a second planet.\n" + r"\section{Related Work}")
+        self.template.write_text(changed)
+        data = self.draft_review()
+        self.assertFalse(data["opening"])
+        self.assertIn("Opening changed in Introduction", " ".join(data["gaps"]))
+        self.template.write_text(text)
+        draft = Path(self.work.draft)
+        draft.write_text(text)
+        with (
+            patch("methods.agents.section_writing_agent.call_llm_with_images",
+                  return_value={"parsed_response": changed}),
+            self.assertRaisesRegex(WorkspaceError, "Introduction"),
+        ):
+            drafting.write(self.work)
+        saved, = Path(self.work.history).glob("rejected_write_*/**/candidate.tex")
+        self.assertIn("second planet", saved.read_text())
+        with self.assertRaisesRegex(WorkspaceError, "Introduction"):
+            self.mock_refine(lambda tex, folder: changed)
+        saved, = Path(self.work.refine_dir).glob("candidate_*/final_refined_paper.tex")
+        self.assertIn("second planet", saved.read_text())
+        self.assertEqual(self.work.latest_draft(), str(draft))
+        self.assertEqual(draft.read_text(), text)
+
     def test_bibliography_checked_before_writing_and_before_replacement(self):
         self.assertEqual(self.replay(), 0)
         original = self.bib.read_text()
