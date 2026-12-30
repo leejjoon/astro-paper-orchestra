@@ -30,14 +30,31 @@ Output:
 """
 
 import json
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
 from utils.gemini_utils import parse_gemini_latex_results
 from utils.llm_backend_utils import call_llm_with_images
+from utils import step_problems
 
 import json
 from typing import List, Dict
+
+
+PAPER_NOTES_RULES = (
+    "   - Some library entries also carry notes from the paper's full text: what it only proposes or "
+    "plans, what it does not do or claim, the limitations its authors state, the data, codes and versions "
+    "it uses, and verbatim passages. Attribute nothing to such a paper beyond its abstract and these "
+    "notes, and nothing they contradict: no capability the notes say it lacks, no quantity or version "
+    "it does not give, nothing it only plans presented as done.\n"
+    "   - An entry marked \"Full text: NOT AVAILABLE\" may be cited only for what the work is (the tool, "
+    "data set, atlas or paper itself), never for details of its content.\n"
+)
+
+NOTE_LABELS = (("status", "Only proposed or planned"),
+               ("not_done", "What it does NOT do or claim"),
+               ("limitations", "Limitations its authors state"),
+               ("data_and_codes", "Data, codes and versions it uses"))
 
 
 class SectionWritingAgent:
@@ -51,10 +68,18 @@ class SectionWritingAgent:
         figures_info_path: str,
         guidelines_path: str,
         model_name: str = "gemini-3.1-pro-preview",
+        paper_notes: Optional[Dict[str, Dict]] = None,
     ):
 
         self.model_name = model_name
         self.system_prompt = section_writing_agent_prompt
+        # paper_notes (stage B of design/01): {citation key: {"fulltext": bool, "notes": dict|None}}.
+        # None leaves the prompt exactly as before.
+        self.paper_notes = paper_notes
+        if paper_notes is not None:
+            anchor = "cite the paper for the tool, not for the version.\n"
+            assert self.system_prompt.count(anchor) == 1, "writer prompt changed; update PAPER_NOTES_RULES"
+            self.system_prompt = self.system_prompt.replace(anchor, anchor + PAPER_NOTES_RULES)
 
         self.outline_path = outline_path
         self.template_path = template_path
@@ -77,6 +102,22 @@ class SectionWritingAgent:
                 return json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             return {}
+
+    @staticmethod
+    def _pdf_figure_preview(pdf_path: str, dpi: int = 110):
+        import os
+        try:
+            import pymupdf  # type: ignore
+
+            preview_dir = os.path.join(os.path.dirname(pdf_path), ".previews")
+            os.makedirs(preview_dir, exist_ok=True)
+            out = os.path.join(preview_dir, os.path.basename(pdf_path) + ".png")
+            with pymupdf.open(pdf_path) as doc:
+                doc[0].get_pixmap(dpi=dpi).save(out)
+            return out
+        except Exception as e:
+            step_problems.warning("write: figure preview", f"{pdf_path} not shown to the writer: {e}")
+            return None
 
     def _format_figures_context(self, figures_info: List[Dict]) -> str:
         """
@@ -122,8 +163,33 @@ class SectionWritingAgent:
             context += f"--- Key: {key} ---\n"
             context += f"Title: {title}\n"
             context += f"Authors: {authors} ({year})\n"
-            context += f"Abstract: {abstract}\n\n"
+            if data.get("policy"):
+                context += f"Citation policy: {data['policy']}. Suggested sections: {data['sections']}\n"
+                context += f"Author guidance (not source evidence): {data['authors_note']}\n"
+            context += f"Abstract: {abstract}\n"
+            context += self._format_notes(key)
+            context += "\n"
         return context
+
+    def _format_notes(self, key: str) -> str:
+        if self.paper_notes is None or key not in self.paper_notes:
+            return ""
+        entry = self.paper_notes[key]
+        if not entry.get("fulltext"):
+            return ("Full text: NOT AVAILABLE. Cite only for what the work is, not for details "
+                    "of its content.\n")
+        notes = entry.get("notes")
+        if not notes:
+            return ""
+        out = "From the full text (paraphrase, for checking what you attribute):\n"
+        for field, label in NOTE_LABELS:
+            pts = notes["points"].get(field) or []
+            if pts:
+                out += f"  {label}:\n" + "".join(f"    - {p['text']}\n" for p in pts)
+        if notes["passages"]:
+            out += "Verbatim passages:\n" + "".join(
+                f"  [{q['node_id']}] {q['text']}\n" for q in notes["passages"])
+        return out
 
     def run(self, output_path: str) -> str:
         print(f" > Agent {self.__class__.__name__} starting...")
@@ -156,13 +222,18 @@ class SectionWritingAgent:
                         ):
                             name += ".png"
                         img_path = os.path.join(figures_dir, name)
-                        if os.path.exists(img_path) and not name.endswith(
-                            ".pdf"
-                        ):  # We can only pass raster images, not PDFs, to Vertex Vision
+                        if not os.path.exists(img_path):
+                            continue
+                        if name.endswith(".pdf"):
+                            # Vision models take raster images: show a PNG preview
+                            # of the PDF figure's first page.
+                            img_path = self._pdf_figure_preview(img_path)
+                        if img_path:
                             image_paths.append(img_path)
 
         except Exception as e:
-            return f"Error reading input files: {str(e)}"
+            step_problems.error("write: inputs", f"could not read input files: {e}")
+            raise
 
         user_prompt = f"""
 Here are the input materials for the paper.
@@ -193,7 +264,8 @@ Here are the input materials for the paper.
 2. Generate LaTeX content for those sections based on `outline.json`.
 3. Construct tables using data from `experimental_log.md`.
 4. Insert figures using the filenames from the 'figures_list' input.
-5. Use citations from the Reference Library.
+5. Cite only from the Reference Library. May-cite papers are optional. Use must-cite papers
+   where justified. Leave unsupported citations out, even when requested by the author.
 6. Return the **full** compilable LaTeX file.
 """
 

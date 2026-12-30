@@ -26,6 +26,9 @@ import threading
 
 import dotenv
 
+from utils import llm_gateway
+from utils.common_utils import get_image_mime_type
+
 dot_file = os.path.join(os.path.dirname(__file__), "../.env")
 dotenv.load_dotenv(dot_file)
 
@@ -41,6 +44,8 @@ def get_genai_client() -> genai.Client:
     them). Vertex AI takes precedence over GEMINI_API_KEY when both are set.
     """
     global _genai_client
+    if llm_gateway.active() is not None:
+        return None
     if _genai_client is None:
         with _genai_client_lock:
             if _genai_client is None:
@@ -155,6 +160,17 @@ def parse_gemini_json_latex_response(response_text: str) -> Dict[str, Any]:
     return json.dumps(result)
 
 
+def http_status(e: Exception):
+    """The HTTP status of an API error (openai SDK / gateways: status_code; google-genai: code), or None."""
+    for attr in ("status_code", "code"):
+        v = getattr(e, attr, None)
+        if isinstance(v, int) and 100 <= v < 600:
+            return v
+    rsp = getattr(e, "response", None)
+    v = getattr(rsp, "status_code", None)
+    return v if isinstance(v, int) else None
+
+
 def call_gemini_with_contents(
     contents: types.Content,
     model_name: str,
@@ -174,16 +190,26 @@ def call_gemini_with_contents(
     genai_client = get_genai_client()
     for attempt in range(max_retries):
         try:
-            response = genai_client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=types.GenerateContentConfig(**generation_configs),
-            )
+            gateway = llm_gateway.active()
+            if gateway is not None:
+                raw_response = gateway.generate_text(
+                    contents, model_name, generation_configs
+                )
+            else:
+                response = genai_client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(**generation_configs),
+                )
 
-            if not response or not hasattr(response, "text") or response.text is None:
-                raise ValueError("Incomplete response from Gemini API or empty text")
+                if (
+                    not response
+                    or not hasattr(response, "text")
+                    or response.text is None
+                ):
+                    raise ValueError("Incomplete response from Gemini API or empty text")
 
-            raw_response = response.text
+                raw_response = response.text
             parsed_response = result_parsing_func(raw_response)
 
             if check_parsed_response_not_none:
@@ -202,11 +228,22 @@ def call_gemini_with_contents(
                 f"Warning: Gemini API call failed on attempt {attempt + 1} of {max_retries}. Error: {error_msg}",
             )
 
+            if isinstance(e, llm_gateway.NonRetryableError):
+                print("This error would recur on retry. Not retrying.")
+                raise e
+
+            status = http_status(e)
+            if status is not None and 400 <= status < 500 and status not in (408, 429):
+                print(f"HTTP {status} is a client error; retrying would fail the same way. Not retrying.")
+                raise e
+
             if (
                 "maximum number of tokens allowed" in error_msg.lower()
                 or "400 bad request" in error_msg.lower()
                 or "code: 400" in error_msg.lower()
                 or "400 invalid_argument" in error_msg.lower()
+                or "error code: 400" in error_msg.lower()
+                or "error code: 422" in error_msg.lower()
             ):
                 print("Detected input token count exceed. Not retrying.")
                 raise e
@@ -262,7 +299,10 @@ def call_gemini_with_images(
         with open(image_path, "rb") as f:
             img_bytes = f.read()
         llm_contents.append(
-            types.Part.from_bytes(data=img_bytes, mime_type="image/png")
+            types.Part.from_bytes(
+                data=img_bytes,
+                mime_type=get_image_mime_type(image_path, default="image/png"),
+            )
         )
 
     response_dict = call_gemini_with_contents(
@@ -294,6 +334,31 @@ def generate_image_with_gemini(
 
     genai_client = get_genai_client()
     for attempt in range(max_retries):
+        gateway = llm_gateway.active()
+        if gateway is not None:
+            try:
+                img_bytes = gateway.generate_image(
+                    model_name,
+                    prompt,
+                    aspect_ratio=aspect_ratio,
+                    system_instruction=generation_configs.get("system_instruction"),
+                )
+                if img_bytes:
+                    if save_path:
+                        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+                        with open(save_path, "wb") as fh:
+                            fh.write(img_bytes)
+                    return base64.b64encode(img_bytes).decode("utf-8")
+                raise ValueError("No image returned")
+            except Exception as e:
+                print(f"Warning: {gateway.display_name} image generation failed {e}.")
+                if attempt + 1 == max_retries:
+                    print(f"Error: All {max_retries} retry attempts failed for image generation.")
+                    break
+                delay = base_interval_sec * (2 ** (attempt - 1)) if attempt > 0 else 0
+                if delay > 0:
+                    time.sleep(delay)
+                continue
         try:
             config_args = {
                 "temperature": 0.7,

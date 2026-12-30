@@ -19,14 +19,25 @@ import datetime
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict
-from pydantic import BaseModel
+
+from methods.literature_tasks import search_tasks
+from utils import step_problems
+from pydantic import BaseModel, Field
 from google.genai import types  # type: ignore
 
 from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
+    passage_writer_prompt,
 )
 from utils.gemini_utils import call_gemini_with_contents, parse_gemini_latex_results
-from utils.scholar_utils import s2_title_search
+from utils.llm_gateway import SearchNotConfigured
+from utils.scholar_utils import (
+    paper_title_search,
+    ads_bibcode_lookup,
+    ads_export_bibtex,
+    LIT_SEARCH_BACKEND,
+    SEARCH_DELAY_SEC,
+)
 
 
 class CandidatePaper(BaseModel):
@@ -50,10 +61,25 @@ class PaperData(BaseModel):
     citation_count: int
     found_in_section: str
     reason: str
+    # Every search section that found this paper, the first one included. A paper found
+    # again by another section's search (or a must-cite found by a targeted search) is a
+    # candidate there too.
+    found_in_sections: List[str] = Field(default_factory=list)
     journal: Optional[str] = None
     volume: Optional[str] = None
     pages: Optional[str] = None
     publication_date: Optional[str] = None
+    bibcode: Optional[str] = None
+    # Must-cite papers given by the authors: "intro" ones go to the Introduction /
+    # Related Work writer, "body" ones only to the citation map for later sections.
+    seed_section: Optional[str] = None
+    raw_bibtex: Optional[str] = None
+    policy: Optional[str] = None
+
+
+def _bib_field(entry: str, name: str) -> str:
+    m = re.search(name + r"\s*=\s*[{\"](.*?)[}\"]\s*,?\s*\n", entry, re.S | re.I)
+    return re.sub(r"[{}]", "", m.group(1)).strip() if m else ""
 
 
 class WriterOutput(BaseModel):
@@ -71,7 +97,11 @@ class HybridLiteratureAgent:
         output_dir: str,
         model_name: str = "gemini-3.1-pro-preview",
         max_workers: int = 5,
+        must_cite_path: Optional[str] = None,
+        must_cite_bib_path: Optional[str] = None,
     ):
+        self.must_cite_path = must_cite_path
+        self.must_cite_bib_path = must_cite_bib_path
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
 
@@ -113,6 +143,8 @@ class HybridLiteratureAgent:
         unique_papers_registry: Dict[str, PaperData] = {}
         processed_tasks = set()
 
+        self._register_must_cite(unique_papers_registry)
+
         # --- PHASE 1: DISCOVERY & RETRIEVAL ---
         self._safe_print(f"📚 Phase 1: Analyzing Plan & Executing Search Tasks...")
 
@@ -142,7 +174,9 @@ class HybridLiteratureAgent:
         # --- PHASE 3: WRITING ---
         self._safe_print("✍️  Phase 3: Writing Introduction & Related Work...")
         latex_content = self._synthesize_content(
-            updated_outline, final_papers_list, cutoff_date
+            updated_outline,
+            [p for p in final_papers_list if p.seed_section != "body"],
+            cutoff_date,
         )
 
         # --- PHASE 4: SAVING ---
@@ -156,6 +190,79 @@ class HybridLiteratureAgent:
         self._safe_print(
             f"✅ Done! Literature Review Outputs saved to {self.output_dir}/"
         )
+
+    def _register_must_cite(self, registry: Dict[str, "PaperData"]):
+        """Add the authors' must-cite papers before any search.
+
+        must_cite.txt: one `bibcode | intro|body | note` per line (# comments).
+        must_cite.bib: raw BibTeX for references ADS does not have; their keys are
+        kept and they are treated as "body" references unless the entry has a
+        `keywords = {intro}` field.
+        """
+        seeds = []
+        if self.must_cite_path and os.path.exists(self.must_cite_path):
+            with open(self.must_cite_path) as f:
+                for line in f:
+                    line = line.split("#", 1)[0].strip()
+                    if not line:
+                        continue
+                    parts = [x.strip() for x in line.split("|")]
+                    where = parts[1] if len(parts) > 1 and parts[1] in ("intro", "body") else "intro"
+                    note = parts[2] if len(parts) > 2 else ""
+                    seeds.append((parts[0], where, note))
+        if seeds:
+            if LIT_SEARCH_BACKEND != "ads":
+                raise ValueError("must_cite.txt lists ADS bibcodes; set LIT_SEARCH_BACKEND=ads.")
+            found = ads_bibcode_lookup([b for b, _, _ in seeds])
+            for bib, where, note in seeds:
+                d = found.get(bib)
+                if not d:
+                    step_problems.error("literature: must-cite", f"bibcode not found on ADS: {bib}")
+                    continue
+                paper = PaperData(
+                    citation_key=self._generate_key(d.get("authors", []), d.get("year"), d["title"]),
+                    title=d["title"],
+                    authors=[a["name"] for a in d.get("authors", [])],
+                    venue=d.get("venue") or "",
+                    year=d.get("year") or 0,
+                    abstract=(d.get("abstract") or "")[:1500],
+                    citation_count=d.get("citationCount") or 0,
+                    found_in_section="must_cite",
+                    reason=note or "Required by the authors.",
+                    journal=(d.get("journal") or {}).get("name"),
+                    volume=(d.get("journal") or {}).get("volume"),
+                    pages=(d.get("journal") or {}).get("pages"),
+                    publication_date=d.get("publicationDate"),
+                    bibcode=d.get("bibcode"),
+                    seed_section=where,
+                )
+                registry[self._normalize_title(paper.title)] = paper
+        n_bib = 0
+        if self.must_cite_bib_path and os.path.exists(self.must_cite_bib_path):
+            with open(self.must_cite_bib_path) as f:
+                text = f.read()
+            for entry in re.split(r"\n(?=@)", "\n" + text):
+                m = re.match(r"\s*@\w+\{([^,]+),", entry)
+                if not m:
+                    continue
+                title = _bib_field(entry, "title")
+                paper = PaperData(
+                    citation_key=m.group(1).strip(),
+                    title=title,
+                    authors=[a.strip() for a in _bib_field(entry, "author").split(" and ") if a.strip()],
+                    venue=_bib_field(entry, "journal") or _bib_field(entry, "publisher") or "",
+                    year=int(re.sub(r"\D", "", _bib_field(entry, "year")) or 0),
+                    abstract=_bib_field(entry, "abstract"),
+                    citation_count=0,
+                    found_in_section="must_cite",
+                    reason=_bib_field(entry, "note") or "Required by the authors.",
+                    seed_section="intro" if "intro" in _bib_field(entry, "keywords") else "body",
+                    raw_bibtex=entry.strip(),
+                )
+                registry[self._normalize_title(title)] = paper
+                n_bib += 1
+        if seeds or n_bib:
+            self._safe_print(f"   📌 Must-cite papers registered: {len(registry)} ({n_bib} from .bib)")
 
     def _execute_tasks_in_parallel(
         self, tasks, outline, registry, processed_tasks_set, cutoff_date
@@ -191,97 +298,61 @@ class HybridLiteratureAgent:
                             all_candidates_with_tasks.append(
                                 {"cand": cand_item, "task": task}
                             )
+                except SearchNotConfigured:
+                    raise
                 except Exception as exc:
-                    self._safe_print(
-                        f"      ❌ Google Search failed for '{task['focus'][:20]}...': {exc}"
-                    )
+                    step_problems.warning("literature: search",
+                                          f"search failed for '{task['focus'][:40]}': {exc}")
 
         self._safe_print(
-            f"   📊 Phase 1b: Semantic Scholar Enrichment (Rate-limited, sequential)..."
+            f"   📊 Phase 1b: {LIT_SEARCH_BACKEND.upper()} Enrichment (Rate-limited, sequential)..."
         )
         import time
 
         for item in all_candidates_with_tasks:
-            # wait 1s per query to avoid SS rate limits!
-            time.sleep(1.0)
+            # pace lookups to respect the bibliographic API's rate limits
+            time.sleep(SEARCH_DELAY_SEC)
             self._enrich_and_register_paper(
                 item["cand"], item["task"], registry, cutoff_date
             )
 
-    def _collect_search_tasks(self, outline: Dict) -> List[Dict]:
-        tasks = []
-        plan = outline.get("intro_related_work_plan", {})
+    _collect_search_tasks = staticmethod(search_tasks)
 
-        # 1. Introduction Macro-Tasks
-        intro_strat = plan.get("introduction_strategy", {})
-        for direction in intro_strat.get("search_directions", []):
-            tasks.append(
-                {
-                    "section": "Introduction",
-                    "focus": direction,
-                    "context": f"Hook: {intro_strat.get('hook_hypothesis', '')}. Gap: {intro_strat.get('problem_gap_hypothesis', '')}",
-                    "search_type": "exploration",
-                }
-            )
-
-        # 2. Related Work Micro-Tasks
-        rw_strat = plan.get("related_work_strategy", {})
-        for sub in rw_strat.get("subsections", []):
-            queries = sub.get("limitation_search_queries", [])
-            if not queries:
-                queries = [
-                    f"{sub.get('subsection_title', '')} {sub.get('methodology_cluster', '')}"
-                ]
-
-            for q in queries:
-                tasks.append(
-                    {
-                        "section": f"Related Work: {sub.get('subsection_title', 'General')}",
-                        "focus": q,
-                        "context": f"Mission: {sub.get('sota_investigation_mission', '')}. Hypothesis: {sub.get('limitation_hypothesis', '')}",
-                        "search_type": "exploration",
-                    }
-                )
-
-        # 3. Targeted Tasks (Must-Haves from Section Plan)
-        blueprint = outline.get("section_plan", [])
-        for section in blueprint:
-            section_title = section.get("section_title", "Unknown Section")
-            for subsection in section.get("subsections", []):
-                sub_title = subsection.get("subsection_title", "General")
-                bullets = subsection.get("content_bullets", [])
-                context_str = " ".join(bullets)
-
-                hints = subsection.get("citation_hints", [])
-                for hint in hints:
-                    tasks.append(
-                        {
-                            "section": f"{section_title} - {sub_title}",
-                            "focus": hint,
-                            "context": f"Must-have citation for section covering: {context_str}",
-                            "search_type": "targeted",
-                        }
-                    )
-
-        return tasks
+    @staticmethod
+    def _add_section(paper: "PaperData", section: str) -> None:
+        """Record that `section`'s search found `paper` (call with registry_lock held)."""
+        if section and section not in paper.found_in_sections:
+            paper.found_in_sections.append(section)
 
     def _inject_citations_into_outline(
         self, outline: Dict, registry: Dict[str, PaperData]
     ) -> Dict:
-        # Group keys by section name
+        # Group keys by every section whose search found the paper. "intro" must-cites
+        # are Introduction candidates even if no search found them.
         section_to_keys = {}
         for p in registry.values():
-            sec = p.found_in_section
-            if sec not in section_to_keys:
-                section_to_keys[sec] = []
-            section_to_keys[sec].append(p.citation_key)
+            secs = [s for s in [p.found_in_section, *p.found_in_sections] if s != "must_cite"]
+            if p.seed_section == "intro":
+                secs.append("Introduction")
+            for sec in dict.fromkeys(secs):
+                keys = section_to_keys.setdefault(sec, [])
+                if p.citation_key not in keys:
+                    keys.append(p.citation_key)
+        placed = {k for keys in section_to_keys.values() for k in keys}
+        unplaced = [p.citation_key for p in registry.values()
+                    if p.seed_section and p.citation_key not in placed]
+        if unplaced:
+            step_problems.warning(
+                "literature: citation_candidates",
+                f"{len(unplaced)} must-cite paper(s) are candidates in no section (no section's "
+                f"search found them; add a citation_hint to place them): {', '.join(unplaced)}")
 
         plan = outline.get("intro_related_work_plan", {})
 
         # Introduction
         intro_strat = plan.get("introduction_strategy", {})
         intro_keys = section_to_keys.get("Introduction", [])
-        intro_strat["citation_candidates"] = list(set(intro_keys))
+        intro_strat["citation_candidates"] = list(intro_keys)
 
         # Related Work
         rw_strat = plan.get("related_work_strategy", {})
@@ -313,14 +384,21 @@ class HybridLiteratureAgent:
             )
 
         retry_count = 0
+        last_error = None
         while retry_count < 3:
             try:
                 candidates = self._discover_candidates(task, outline, cutoff_date)
                 if candidates:
                     return candidates
                 retry_count += 1
+            except SearchNotConfigured:
+                raise
             except Exception as e:
                 retry_count += 1
+                last_error = e
+        if last_error is not None:
+            step_problems.warning("literature: search",
+                                  f"search for '{task['focus'][:40]}' failed 3 times: {last_error}")
         return []
 
     def _enrich_and_register_paper(self, cand, task, registry, cutoff_date):
@@ -332,10 +410,11 @@ class HybridLiteratureAgent:
 
         with self.registry_lock:
             if norm_title in registry:
+                self._add_section(registry[norm_title], task["section"])
                 return
 
         try:
-            s2_data = s2_title_search(cand_title, cand_year, cutoff_date)
+            s2_data = paper_title_search(cand_title, cand_year, cutoff_date)
 
             if s2_data:
                 if not self._is_paper_allowed(s2_data, cutoff_date):
@@ -369,6 +448,7 @@ class HybridLiteratureAgent:
                     volume=j_info.get("volume"),
                     pages=j_info.get("pages"),
                     publication_date=s2_data.get("publicationDate"),
+                    bibcode=s2_data.get("bibcode"),
                 )
 
                 final_norm_title = self._normalize_title(full_obj.title)
@@ -376,11 +456,14 @@ class HybridLiteratureAgent:
                 with self.registry_lock:
                     if final_norm_title not in registry:
                         registry[final_norm_title] = full_obj
+                        self._add_section(full_obj, task["section"])
                         self._safe_print(
                             f"      -> 📚 Added enriched paper: {full_obj.title}"
                         )
+                    else:
+                        self._add_section(registry[final_norm_title], task["section"])
         except Exception as e:
-            pass
+            step_problems.warning("literature: paper lookup", f"'{str(cand_title)[:60]}': {e}")
 
     def _is_paper_allowed(self, s2_data: Dict, cutoff_date_str: str) -> bool:
         if not cutoff_date_str:
@@ -474,6 +557,19 @@ class HybridLiteratureAgent:
             return response_dict["parsed_response"].get("candidates", [])
         return []
 
+    def draft_claims(self, outline, sources, papers):
+        payload = {
+            "intro_related_work_plan": outline.get("intro_related_work_plan", {}),
+            "guidelines": self.context_files.get("conference_guidelines.md", ""),
+            "passages": sources,
+            "required_keys": [k for k, p in papers.items() if p["policy"] == "must_cite"],
+        }
+        return call_gemini_with_contents(
+            model_name=self.model_name,
+            contents=["Draft the opening sections as JSON.", json.dumps(payload)],
+            generation_configs={"system_instruction": passage_writer_prompt},
+        )["parsed_response"]
+
     def _synthesize_content(self, outline, papers: List[PaperData], cutoff_date: str):
         paper_keys = [p.citation_key for p in papers]
         papers_payload = [p.model_dump() for p in papers]
@@ -491,7 +587,6 @@ class HybridLiteratureAgent:
 
         writer_system_prompt = literature_review_agent_writter_prompt.format(
             paper_count=len(papers),
-            min_cite_paper_count=int(len(papers) * 0.9),
             cutoff_date=cutoff_date,
         )
 
@@ -550,6 +645,24 @@ class HybridLiteratureAgent:
             p.citation_key = unique_key
             seen_keys.add(unique_key)
 
+        ads_entries = {}
+        if LIT_SEARCH_BACKEND == "ads":
+            try:
+                ads_entries = ads_export_bibtex([p.bibcode for p in papers if p.bibcode])
+            except Exception as e:
+                step_problems.warning("literature: ADS BibTeX export",
+                                      f"failed, generated entries used instead: {e}")
+
+        for p in papers:
+            if p.raw_bibtex:
+                entries.append(p.raw_bibtex)
+                continue
+            ads_entry = ads_entries.get(p.bibcode) if p.bibcode else None
+            if ads_entry:
+                # Keep ADS's entry but use our citation key.
+                entries.append(re.sub(r"^(@\w+\{)[^,]+,", lambda m: m.group(1) + p.citation_key + ",", ads_entry, count=1))
+                continue
+
             author_str = " and ".join(p.authors) if p.authors else "Unknown"
             entry_type = "article" if p.journal else "inproceedings"
 
@@ -576,9 +689,10 @@ class HybridLiteratureAgent:
                 "venue": p.venue,
                 "year": p.year,
                 "abstract": p.abstract.strip(),
+                **({"authors_note": p.reason} if p.seed_section else {}),
             }
             for p in papers
-            if p.abstract
+            if p.abstract or p.seed_section
         }
 
     def _save_outputs(self, latex, bibtex, citation_map, outline, outline_path):

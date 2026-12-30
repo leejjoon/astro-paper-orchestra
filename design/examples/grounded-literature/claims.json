@@ -1,0 +1,55 @@
+{
+  "introduction": [
+    {
+      "kind": "author",
+      "text": "What caused the radial velocity shift between two nights?",
+      "evidence_ids": [
+        "p-a0df69975104"
+      ]
+    },
+    {
+      "kind": "literature",
+      "text": "A stable reference spectrum can trace instrumental drift across nights.",
+      "evidence_ids": [
+        "ref-drift"
+      ]
+    },
+    {
+      "kind": "author",
+      "text": "We reduced the spectra with DriftTool v3.4.1.",
+      "evidence_ids": [
+        "p-067b690bdac0"
+      ]
+    },
+    {
+      "kind": "author",
+      "text": "Our simulated target showed a velocity shift of +6.2 m/s between the two nights.",
+      "evidence_ids": [
+        "p-5f3e5dda0c43"
+      ]
+    }
+  ],
+  "related_work": [
+    {
+      "kind": "literature",
+      "text": "The reference spectrum cannot diagnose changes on the target star.",
+      "evidence_ids": [
+        "ref-control"
+      ]
+    },
+    {
+      "kind": "literature",
+      "text": "Rotating starspots can also mimic a radial velocity shift.",
+      "evidence_ids": [
+        "ref-spots"
+      ]
+    },
+    {
+      "kind": "literature",
+      "text": "Velocity measurements alone cannot distinguish starspots from instrumental drift.",
+      "evidence_ids": [
+        "ref-gap"
+      ]
+    }
+  ]
+}

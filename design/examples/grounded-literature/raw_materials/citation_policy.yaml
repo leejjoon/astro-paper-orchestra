@@ -1,0 +1,8 @@
+papers:
+  Calibration:
+    policy: must_cite
+    sections: [Introduction]
+    note: Cite the calibration method only.
+  Activity:
+    policy: may_cite
+    sections: [Related Work]
