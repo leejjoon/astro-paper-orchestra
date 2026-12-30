@@ -250,7 +250,8 @@ def format_report(findings: List[Dict], tex_path: str, sources: Dict[str, str],
         *[f"- {name}" for name in sources],
         "",
         (
-            f"**{len(findings)} numbers to review.** Check missing values, signs and units. "
+            f"**{len(findings)} {'number' if len(findings) == 1 else 'numbers'} to review.** "
+            "Check missing values, signs and units. "
             "Literature values may be absent from the author's materials. Verify them against the cited paper."
         ),
         "",

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "findings": [
+    {
+      "line": 3,
+      "number": "57",
+      "context": "The final sample contains 57 spectra.",
+      "issue": "Value absent from supplied materials",
+      "review": "Value absent from supplied materials"
+    }
+  ],
+  "leftovers": [
+    {
+      "line": 4,
+      "match": "TODO",
+      "context": "TODO confirm sample selection."
+    }
+  ]
+}

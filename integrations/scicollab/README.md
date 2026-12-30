@@ -102,6 +102,10 @@ identifies the single output manifest. Fetch it through
 without forwarding the user's authorization header. Repeat for `reports.json`
 and `reports.markdown`. Display Markdown as untrusted content and attach the
 check only to the returned `snapshotId`. The counts support human review.
+The [factcheck report format](../../design/06-factcheck-capability.md#report-versions)
+now uses version 2 for `factcheck.json`. Read `issue` for the discrepancy and
+`review` for the explanation with any citation advice. The manifest remains
+at version 1.
 
 ## Exercise a local K3s development cluster
 

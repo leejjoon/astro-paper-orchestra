@@ -308,13 +308,13 @@ async def test_connected_factcheck(
             assert [row["action"] for row in audit] == ["approve", "enable", "disable", "revoke"]
 
             # Previously published results remain readable after revocation.
-            expected = json.loads((FIXTURE / "expected.json").read_bytes())
+            expected = json.loads((FIXTURE / "expected-v2.json").read_bytes())
             old = await verify(
                 reviewer, blobs, json.loads(record.read_text())["runId"], initial, expected
             )
             assert old["json"] == first.first_id
             await verify(
-                reviewer, blobs, second, current, {"schemaVersion": 1, "findings": [], "leftovers": []}
+                reviewer, blobs, second, current, {"schemaVersion": 2, "findings": [], "leftovers": []}
             )
         async with services.records(workspace, "", False) as db:
             artifacts = await db.values("artifacts")

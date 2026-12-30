@@ -564,6 +564,193 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("Late", current["papers"][key]["aliases"])
         self.assertEqual(len(current["papers"]), 6)
 
+    def test_title_only_discovery_uses_the_edited_year_before_selection(self):
+        bib = self.raw / "must_cite.bib"
+        entries = {
+            "Corrected": (2020, 2021),
+            "Different": (2021, 2020),
+        }
+
+        def records(index):
+            return "".join(
+                f"@article{{{key}, title={{Study {key}}}, year={years[index]}}}\n"
+                for key, years in entries.items()
+            )
+
+        original = bib.read_text()
+        bib.write_text(original + records(0))
+        self.discover(mode="library-only")
+        bib.write_text(original + records(1))
+        pages = read_json(CATALOG)
+        for key in entries:
+            pages["search"]["instrumental drift"].append(
+                {"title": f"Study {key}", "year": 2021, "doi": f"10.0000/{key.lower()}"}
+            )
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(pages))
+        research(self.work, mode="assisted", frozen=frozen)
+        for review in (False, True):
+            if review:
+                research(self.work, review=True)
+            papers = read_json(self.path)["papers"]
+            with self.subTest(review=review, key="Corrected"):
+                self.assertEqual(papers["Corrected"]["ids"], ["doi:10.0000/corrected"])
+                self.assertIn("Corrected", selection(self.work))
+            with self.subTest(review=review, key="Different"):
+                self.assertEqual(papers["Different"]["ids"], [])
+                self.assertIn("ambiguous identity", papers["Different"]["issues"])
+                self.assertNotIn("Different", selection(self.work))
+
+    def test_author_can_confirm_year_filled_by_a_title_match(self):
+        bib = self.raw / "must_cite.bib"
+        original = bib.read_text()
+        bib.write_text(original.replace("year = {2020},", ""))
+        pages = read_json(CATALOG)
+        pages["search"]["instrumental drift"].append(
+            {"title": "The calibration method", "year": 2020, "doi": "10.0000/calibration"}
+        )
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(pages))
+        research(self.work, mode="assisted", frozen=frozen)
+        self.assertEqual(selection(self.work)["Calibration"]["year"], 2020)
+        bib.write_text(original)
+        research(self.work, review=True)
+        self.assertEqual(selection(self.work)["Calibration"]["year"], 2020)
+        bib.write_text(original.replace("2020", "2019"))
+        with self.assertRaisesRegex(WorkspaceError, "No shared identifier"):
+            research(self.work, review=True)
+
+    def test_catalog_dates_survive_offline_review_without_overriding_bibtex(self):
+        config = self.work.config
+        config["research_cutoff"] = "2026-12"
+        Path(self.work.config_path).write_text(json.dumps(config))
+        cases = {
+            "Print": ("year=2015, month=jun", "2015-05-28"),
+            "March": ("year=2026, month=mar", "2026-12-11"),
+            "Boundary": ("year=2026, month=dec", "2026-03"),
+            "YearOnly": ("year=2026", "2026-03"),
+            "NoYear": ("", "2026-03-12"),
+            "AuthorDate": ("date={2026-03-01}", "2026-12"),
+            "Inconsistent": ("year=2026, month=mar, date={2026-04}", "2026-03"),
+        }
+        catalog = read_json(CATALOG)
+        entries = []
+        for key, (fields, date) in cases.items():
+            doi = f"10.0000/{key.lower()}"
+            entries.append(f"@article{{{key}, title={{Study {key}}}, doi={{{doi}}}, {fields}}}\n")
+            catalog["search"]["instrumental drift"].append(
+                {"title": f"Study {key}", "doi": doi, "year": int(date[:4]), "publicationDate": date}
+            )
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(catalog))
+        bib = self.raw / "must_cite.bib"
+        original = bib.read_text() + "".join(entries)
+        bib.write_text(original)
+        research(self.work, mode="assisted", frozen=frozen)
+        for run in range(3):
+            if run:
+                research(self.work, review=True)
+            papers = read_json(self.path)["papers"]
+            with self.subTest(run=run):
+                self.assertEqual(
+                    selection(self.work).keys() & cases.keys(),
+                    {"Print", "March", "YearOnly", "NoYear", "AuthorDate"},
+                )
+                self.assertEqual(papers["YearOnly"]["date"], "2026-03")
+                self.assertEqual(papers["NoYear"]["year"], "2026")
+                self.assertIn("cutoff conflict", papers["Boundary"]["issues"])
+                self.assertIn("conflicting publication dates", papers["Inconsistent"]["issues"])
+                self.assertEqual(bib.read_text(), original)
+
+        # Removing author metadata exposes the original catalog fallback.
+        bib.write_text(
+            original.replace("year=2026, month=mar", "year=2026").replace(
+                "date={2026-03-01}", "year=2026"
+            )
+        )
+        research(self.work, review=True)
+        self.assertNotIn("March", selection(self.work))
+        self.assertNotIn("AuthorDate", selection(self.work))
+        self.assertIn("YearOnly", selection(self.work))
+
+    def test_previous_reading_list_recovers_catalog_month_and_keeps_conflicts_blocked(self):
+        pages = read_json(CATALOG)
+        pages["search"]["instrumental drift"].extend([
+            {"title": "A stable RV control", "doi": "10.0000/control", "year": 2021,
+             "publicationDate": "2021-05-28"},
+            {"title": "Conflicting catalog years", "doi": "10.0000/conflict", "year": 2020,
+             "publicationDate": "2021-05-28"},
+        ])
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(pages))
+        research(self.work, mode="assisted", frozen=frozen)
+        data = read_json(self.path)
+        for paper in data["papers"].values():
+            paper.pop("catalog_publication", None)
+        self.path.write_text(json.dumps(data))
+        research(self.work, review=True)
+        papers = read_json(self.path)["papers"]
+        self.assertEqual(papers["Control"]["date"], "2021-05-28")
+        conflict = next(p for p in papers.values() if "doi:10.0000/conflict" in p["ids"])
+        self.assertIn("conflicting publication dates", conflict["issues"])
+
+    def test_removed_author_date_is_not_reused_as_catalog_evidence(self):
+        bib = self.raw / "references.bib"
+        bib.write_text(bib.read_text().replace("year = {2021}", "year = {2025}, date = {2025-03}"))
+        self.discover(mode="library-only")
+        self.assertIn("Control", selection(self.work))
+        bib.write_text(bib.read_text().replace("year = {2025}, date = {2025-03},", ""))
+        research(self.work, review=True)
+        self.assertNotIn("Control", selection(self.work))
+
+    def test_bibtex_publication_months_and_exclusive_cutoff(self):
+        config = self.work.config
+        config["research_cutoff"] = "2026-12"
+        Path(self.work.config_path).write_text(json.dumps(config))
+        bib = self.raw / "must_cite.bib"
+        fields = {
+            "March": "year=2026, month=mar",
+            "Named": "year=2026, month={September}",
+            "Numeric": "year=2026, month=3",
+            "Padded": "year=2026, month={09}",
+            "Exact": "date={2026-03-03}, month={Mar.}",
+            "Earlier": "year=2025",
+            "Boundary": "year=2026, month=dec",
+            "Later": "year=2027, month=jan",
+            "Unknown": "year=2026",
+            "NoYear": "month=mar",
+            "BadMonth": "year=2025, month=13",
+            "BadDate": "year=2026, date={2026-02-30}, month=feb",
+            "Conflict": "year=2026, date={2026-04}, month=mar",
+            "ConflictYear": "year=2025, date={2026-03}",
+        }
+        original = bib.read_text() + "".join(
+            f"@article{{{key}, title={{Study {key}}}, {value}}}\n" for key, value in fields.items()
+        )
+        bib.write_text(original)
+        self.discover(mode="library-only")
+        for review in (False, True):
+            if review:
+                research(self.work, review=True)
+            self.assertEqual(bib.read_text(), original)
+            self.assertEqual(
+                selection(self.work).keys() & fields.keys(),
+                {"March", "Named", "Numeric", "Padded", "Exact", "Earlier"},
+            )
+            data = read_json(self.path)
+            for key, reason in (
+                ("Boundary", "cutoff conflict"), ("Later", "cutoff conflict"),
+                ("Unknown", "unknown publication month"), ("NoYear", "missing publication date"),
+                ("BadMonth", "invalid publication month"), ("BadDate", "invalid publication date"),
+                ("Conflict", "conflicting publication dates"), ("ConflictYear", "conflicting publication dates"),
+            ):
+                self.assertIn(reason, " ".join(data["papers"][key]["issues"]))
+                self.assertIn(f"{key}: mandatory citation blocked", data["problems"])
+        bib.write_text(original.replace("month=mar", "month=dec").replace("month=13", "month=may"))
+        research(self.work, review=True)
+        self.assertNotIn("March", selection(self.work))
+        self.assertIn("BadMonth", selection(self.work))
+
     def test_automatic_conflicting_cutoff_and_missing_year(self):
         with (self.raw / "references.bib").open("a") as f:
             f.write(

@@ -2,11 +2,87 @@
 
 import hashlib
 import re
+from datetime import date
 
 import bibtexparser
 from bibtexparser.bibdatabase import BibDatabase
 
 from .literature_inputs import identifier
+
+MONTHS = {
+    spelling: index
+    for index, name in enumerate((
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+    ), 1)
+    for spelling in (name, name[:3], str(index), f"{index:02d}")
+}
+MONTHS["sept"] = 9
+
+
+def _saved_catalog_publication(old):
+    """Recover fallback fields from reading lists predating separate catalog dates."""
+    if "catalog_publication" in old:
+        return old["catalog_publication"]
+    entry = old.get("entry") or {}
+    # A saved year can also have been inferred from an author's date.
+    if entry.get("date"):
+        return {}
+    return {"year": "" if entry.get("year") else old["year"], "date": old.get("date", "")}
+
+
+def _resolve_publication(paper):
+    """Rebuild effective fields from the current BibTeX and retained catalog observation."""
+    entry = paper.get("entry") or {}
+    catalog = paper.get("catalog_publication", {})
+    explicit = entry.get("date", "")
+    year = entry.get("year") or explicit[:4]
+    fallback = catalog.get("date", "")
+    # Catalogs may report online publication before the printed issue.
+    # Only borrow a month for the same year when the author supplied none.
+    if not year:
+        year = catalog.get("year") or fallback[:4]
+        if "month" not in entry:
+            explicit = fallback
+    elif "month" not in entry and (not explicit or explicit == year) and fallback.startswith(year + "-"):
+        explicit = fallback
+    paper["year"] = year
+    paper["date"] = explicit
+
+
+def publication_issue(paper, cutoff):
+    """Check the supplied date components without rewriting the author's BibTeX."""
+    year = paper["year"]
+    explicit = paper.get("date", "")
+    entry = paper.get("entry") or {}
+    month = None
+    if "month" in entry:
+        token = entry["month"].strip().casefold()
+        month = MONTHS.get(token.removesuffix(".") if token[:1].isalpha() else token)
+        if month is None:
+            return "invalid publication month"
+    if explicit:
+        match = re.fullmatch(r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?", explicit)
+        if not match:
+            return "invalid publication date"
+        explicit_year, explicit_month, day = match.groups()
+        try:
+            parsed = date(int(explicit_year), int(explicit_month or 1), int(day or 1))
+        except ValueError:
+            return "invalid publication date"
+        if explicit_year != year or (explicit_month and month and month != parsed.month):
+            return "conflicting publication dates"
+        if explicit_month:
+            month = parsed.month
+    if not year:
+        return "missing publication date"
+    if not re.fullmatch(r"[0-9]{4}", year) or year == "0000":
+        return "invalid publication year"
+    if year == cutoff[:4] and month is None:
+        return "unknown publication month in cutoff year"
+    if year > cutoff[:4] or (month and f"{year}-{month:02d}" >= cutoff):
+        return "cutoff conflict"
+    return None
 
 
 def catalog_paper(item):
@@ -23,11 +99,12 @@ def catalog_paper(item):
     }
     if item.get("paperId"):
         ids.add("s2:" + item["paperId"])
+    publication = {"year": str(item.get("year") or ""), "date": item.get("publicationDate") or ""}
     return {
         "ids": sorted(ids - {None}),
         "title": (item.get("title") or "").strip(),
-        "year": str(item.get("year") or ""),
-        "date": item.get("publicationDate") or "",
+        **publication,
+        "catalog_publication": publication,
         "authors": [author["name"] for author in item.get("authors") or [] if author.get("name")],
         "abstract": item.get("abstract") or "",
         "venue": item.get("venue") or "",
@@ -140,6 +217,7 @@ class Library:
         for key, old in previous.items():
             self.papers[key] = {
                 **old,
+                "catalog_publication": _saved_catalog_publication(old),
                 "author": False,
                 "required": False,
                 "placement": "",
@@ -181,7 +259,11 @@ class Library:
         # Without a shared strong ID, allow one title or year correction on
         # an otherwise stable record. Do not restore an ID the author removed.
         title_changed = title_id(old) != title_id(paper)
-        year_changed = old["year"] != paper["year"]
+        old_year = old["entry"].get("year") or old["entry"].get("date", "")[:4]
+        year_changed = old_year != paper["year"]
+        if not old_year and paper["year"] == old["year"]:
+            # The author supplied the year already established by the catalog.
+            year_changed = False
         if old["ids"] and (title_changed or year_changed):
             raise ValueError(f"No shared identifier for {requested}. {hint}")
         if title_changed or year_changed:
@@ -192,11 +274,14 @@ class Library:
             # Only the corrected entry may supply its abstract and date.
             for field in ("abstract", "date"):
                 old[field] = paper.get(field, "")
+            old["catalog_publication"] = {}
             old.pop("abstract_source", None)
             return owners, True
         return matches, direct
 
     def add(self, paper, source):
+        if not paper["year"] and paper.get("date"):
+            paper = {**paper, "year": paper["date"][:4]}
         ids = set(paper["ids"])
         matches = [k for k, p in self.papers.items() if ids.intersection(p["ids"])]
         direct = bool(matches)
@@ -229,6 +314,7 @@ class Library:
                 raise ValueError(f"Conflicting citation key {key}. Resolve the author inputs.")
             self.papers[key] = {
                 **paper,
+                "catalog_publication": paper.get("catalog_publication", {}),
                 "key": key,
                 "aliases": [key],
                 "sources": [],
@@ -241,6 +327,10 @@ class Library:
             }
         self.active.add(key)
         current = self.papers[key]
+        if observed := paper.get("catalog_publication"):
+            saved = current.get("catalog_publication", {})
+            if observed["date"] or (observed["year"] and not saved.get("date")):
+                current["catalog_publication"] = observed
         if requested:
             if any(requested in p["aliases"] and k != key for k, p in self.papers.items()):
                 raise ValueError(f"Conflicting citation key {requested}")
@@ -254,7 +344,7 @@ class Library:
                 if paper.get("abstract", "").strip() and paper["abstract"] != current["abstract"]:
                     current.pop("abstract_source", None)
                     current["abstract"] = paper["abstract"]
-                for field in ("title", "year", "entry", "authors", "venue", "date"):
+                for field in ("title", "entry", "authors", "venue"):
                     if paper.get(field):
                         current[field] = paper[field]
             current["author"] = True
@@ -265,9 +355,11 @@ class Library:
                 current["pdf"] = paper["pdf"]
         if not current["abstract"].strip() and paper.get("abstract", "").strip():
             current["abstract"] = paper["abstract"]
-        for name in ("date", "venue", "authors", "year"):
+        for name in ("venue", "authors"):
             if not current.get(name) and paper.get(name):
                 current[name] = paper[name]
+        # The next catalog result can match by title and year in this same run.
+        _resolve_publication(current)
         return key
 
     def select(self, enrich=None):
@@ -300,17 +392,9 @@ class Library:
             p["notes"] = list(dict.fromkeys(notes))
             if not p["author"] and (self.mode == "library-only" or not p["sources"]):
                 p["issues"].append("outside current author library")
-            if not p["year"] and re.match(r"^\d{4}", p.get("date", "")):
-                p["year"] = p["date"][:4]
-            if not re.fullmatch(r"\d{4}", p["year"]):
-                p["issues"].append("missing publication date")
-            elif p.get("date") and re.match(r"^\d{4}-(0[1-9]|1[0-2])", p["date"]):
-                if p["date"][:4] != p["year"]:
-                    p["issues"].append("conflicting publication dates")
-                if p["date"][:7] >= self.cutoff:
-                    p["issues"].append("cutoff conflict")
-            elif p["year"] >= self.cutoff[:4]:
-                p["issues"].append("cutoff conflict or unknown publication month")
+            _resolve_publication(p)
+            if issue := publication_issue(p, self.cutoff):
+                p["issues"].append(issue)
             excluded = explicit == "excluded" or (
                 not explicit
                 and p["author"]

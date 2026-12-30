@@ -28,9 +28,9 @@ root = Path("design/examples/factcheck")
 draft = (root / "draft.tex").read_text(encoding="utf-8")
 sources = {name: (root / name).read_text(encoding="utf-8")
            for name in ("idea.md", "experimental_log.md")}
-actual = {"schemaVersion": 1, "findings": check(draft, sources),
+actual = {"schemaVersion": 2, "findings": check(draft, sources, detailed=True),
           "leftovers": artifact_check(draft)}
-assert actual == json.loads((root / "expected.json").read_text(encoding="utf-8"))
+assert actual == json.loads((root / "expected-v2.json").read_text(encoding="utf-8"))
 with TemporaryDirectory() as tmp:
     report = Path(tmp) / "factcheck.md"
     write_report(actual["findings"], "draft.tex", sources, report, actual["leftovers"])
@@ -39,14 +39,25 @@ PY
 ```
 
 The value 42 appears in the log. The report flags **57 on line 3** and **TODO on line 4**.
-The [expected JSON](examples/factcheck/expected.json) gives the exact row fields.
+The [expected JSON](examples/factcheck/expected-v2.json) gives the exact row fields.
 For recognized velocities, ppm and percentages, the checker compares the sign
 within the same unit when that unit is recorded. Unrecognized or missing units
 limit the comparison. Small integers without a recognized unit and some LaTeX
 commands are skipped. A matching quantity for a different sample can still
-suppress a warning. The local CLI also reports a reason and marks lines that
-contain a citation. The hosted JSON keeps its three fields per finding.
+suppress a warning.
 Treat findings as prompts for review. A clean report cannot establish scientific validity.
+
+## Report versions
+
+Read `schemaVersion` on `factcheck.json` separately from the result manifest.
+The [original report](examples/factcheck/expected.json) has `line`, `number` and
+`context` per finding. Version 2 keeps these fields and includes a leading
+minus sign on negative values. It adds `issue` for the numerical discrepancy
+and `review` for the human-readable explanation shown in Markdown. If a citation
+appears on that line, only `review` adds advice about ownership and citation
+checking. For archived version 1 reports, display the original context and
+leave the reason unspecified. The capability ID, result manifest version 1,
+counts and artifact lineage stay unchanged.
 
 ## Plugin contract
 

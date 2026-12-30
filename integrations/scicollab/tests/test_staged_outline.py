@@ -140,6 +140,98 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results["claim_links"][1]["kind"], "question")
         self.assertEqual(plan["plotting_plan"], [])
 
+    async def test_astronomy_terms_are_preserved_only_in_search_fields(self):
+        self.t.artifacts["experimentalLog"] = b"Compared sky subtraction methods."
+        for host in (StagedOutlineHost, StagedOutline31Host):
+            with self.subTest(host=host):
+                self.host = host(self.t, "test")
+                reply = research()
+                if host is StagedOutline31Host:
+                    del reply["overview"]
+                reply.update(
+                    query_a="2MASS photometric calibration",
+                    query_b="21 cm neutral hydrogen surveys through 2026-10",
+                    query_c="6dFGS catalog",
+                )
+                reply["first"].update(topic="H I 21 cm", query="21-cm line emission")
+                reply["second"].update(topic="2dFGRS", query="4MOST spectra")
+                self.t.generate.side_effect = [generation(body()), generation(reply)]
+                _, outline = await self.execute()
+                prompt = self.t.generate.await_args_list[-1].args[1]["messages"][0]["content"]
+                self.assertIn("2MASS", prompt)
+                self.assertIn("power spectrum", prompt)
+                self.assertIn("2026-10", prompt)
+                plan = outline["intro_related_work_plan"]
+                self.assertEqual(
+                    plan["introduction_strategy"]["search_directions"],
+                    [reply[key] for key in ("query_a", "query_b", "query_c")],
+                )
+                for source, topic in zip(("first", "second"), plan["related_work_strategy"]["subsections"]):
+                    self.assertEqual(topic["subsection_title"], reply[source]["topic"])
+                    self.assertEqual(topic["limitation_search_queries"], [reply[source]["query"]])
+
+    async def test_search_term_at_start_cannot_hide_a_number_or_assert_a_result(self):
+        # Coincidental log values are not evidence for a detection or a survey result.
+        self.t.artifacts["experimentalLog"] = b"Compared 2 methods on 21 records."
+        for host in (StagedOutlineHost, StagedOutline31Host):
+            self.host = host(self.t, "test")
+            for text in (
+                "2MASS 999. Photometric sample",
+                "2MASS 999) sources",
+                "2MASS\n999) sources",
+                "2MASS.999 sample",
+                "The target shows 21 cm emission",
+                "21 cm emission observed toward the target",
+                "This study detects 21 cm absorption",
+                "Detection of 21 cm emission",
+                "Our 2MASS results",
+            ):
+                with self.subTest(host=host, text=text):
+                    reply = research()
+                    if host is StagedOutline31Host:
+                        del reply["overview"]
+                    reply["query_a"] = text
+                    self.t.generate.side_effect = [generation(body()), generation(reply)]
+                    with self.assertRaises(ApplicationError) as caught:
+                        await self.execute()
+                    self.assertEqual(tuple(caught.exception.details), ("query_a", "unexpected_number"))
+                    self.assertNotIn(text, str(caught.exception))
+                    self.t.write_artifact_bytes.assert_not_awaited()
+
+    async def test_search_terms_cannot_hide_numbers_or_escape_into_claims(self):
+        self.t.artifacts["experimentalLog"] = b"Compared sky subtraction methods."
+        for host in (StagedOutlineHost, StagedOutline31Host):
+            self.host = host(self.t, "test")
+            for path, text in (
+                ("query_a", "2MASS sample 999"),
+                ("query_b", "21 cm neutral hydrogen surveys through 2026-11"),
+                ("first.query", "21 cm line with velocity -999 km/s"),
+                ("second.query", "21 cm aperture"),
+                ("second.topic", "999MASS survey"),
+                ("first.topic", "We measured 21 cm"),
+                ("second.topic", "We detected 21 cm emission"),
+                ("query_c", "Our 2MASS results"),
+                ("first.method", "2MASS calibration"),
+                ("second.relevance", "A detection of 21 cm emission"),
+                ("gap_question", "What limits 2MASS?"),
+                ("sections.s2.subheading", "2MASS calibration"),
+            ):
+                with self.subTest(host=host, path=path):
+                    first, second = body(), research()
+                    if host is StagedOutline31Host:
+                        del second["overview"]
+                    fields = first if path.startswith("sections.") else second
+                    *parents, field = path.split(".")
+                    for name in parents:
+                        fields = fields[name]
+                    fields[field] = "Private " + text
+                    self.t.generate.side_effect = [generation(first), generation(second)]
+                    with self.assertRaises(ApplicationError) as caught:
+                        await self.execute()
+                    self.assertEqual(tuple(caught.exception.details), (path, "unexpected_number"))
+                    self.assertNotIn("Private", str(caught.exception))
+                    self.t.write_artifact_bytes.assert_not_awaited()
+
     async def test_literature_cutoff_is_preserved_only_as_a_whole_month(self):
         plan = research()
         plan["first"]["query"] += " through 2026-10."

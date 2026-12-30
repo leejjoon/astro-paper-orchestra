@@ -159,6 +159,20 @@ Subsequent searches keep the selected mode. Explicit author decisions take
 precedence. Automatic matching is a keyword heuristic. Review relevance,
 method attribution and evidence yourself. The cutoff is exclusive. A paper
 from the cutoff year without a known month stays withheld for review.
+For example, with `--cutoff 2026-12`, a 2026 entry with `month = mar`
+qualifies and one with `month = dec` stays withheld. The library accepts
+BibTeX month macros, English month names and abbreviations, and numbers
+from 1 to 12 with an optional leading zero. An explicit `date` can supply
+the year or month (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`). Invalid or conflicting
+fields within an entry block it even if it is mandatory.
+
+The library saves the catalog publication date separately in the reading
+list. BibTeX dates take priority, since a catalog may report online release
+before the print issue. A catalog record can supply a missing year or fill in
+a missing month for the same year. For example, a June issue stays dated
+June even if the catalog lists May. Offline `review-literature` reuses the
+saved catalog record and checks the current author fields again. If an older
+reading list lost the catalog date, rerun `research` to retrieve it.
 
 Live `research` sends the outline's search directions, related-work queries,
 citation hints and any extra `--query` values to the configured ADS or
