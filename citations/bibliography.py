@@ -29,9 +29,12 @@ def _location(entry):
     # Keep the original DOI spelling and historical ADS URL precedence.
     # A standalone bibcode must not move a DOI-backed paper to a new cache.
     ids = dict(ref.split(":", 1) for ref in entry.ids)
-    doi = doi_value(entry.fields.get("doi", ""))
-    if doi and not entry.fields.get("adsurl"):
-        return doi_id(doi), doi
+    raw = entry.fields.get("doi", "")
+    doi = doi_value(raw)
+    # Legacy readers recognized /abs/ paths but fell back to the DOI for
+    # fragment links (/#abs/). Both forms now participate in ID checks.
+    if doi and "/abs/" not in entry.fields.get("adsurl", "").lower():
+        return doi_id(doi_value(raw, corpus=True)), doi
     return ids.get("ads"), doi
 
 

@@ -19,6 +19,27 @@ URL = "https://ui.adsabs.harvard.edu/abs/2020A%26A...600A...1S/abstract"
 
 
 class BibliographyTests(unittest.TestCase):
+    def test_legacy_fields_keep_corpus_locations_and_canonical_ids(self):
+        for fields, location, ids in (
+            ("doi={10.1234/Paper},adsurl={" + URL.replace("/abs/", "/#abs/") + "}",
+             "doi-10.1234_Paper", ("ads:" + ADS, "doi:10.1234/paper")),
+            ("adsurl={http://cdsads.u-strasbg.fr/abs/2010A%26A...518L...1P}",
+             "2010A&A...518L...1P", ("ads:2010A&A...518L...1P",)),
+            (r"doi={10.1007/978-3-319-10614-4\_1}", r"doi-10.1007_978-3-319-10614-4\_1",
+             ("doi:10.1007/978-3-319-10614-4_1",)),
+            ("doi={10.1234/Paper},eprint={hal-01234567}",
+             "doi-10.1234_Paper", ("doi:10.1234/paper",)),
+        ):
+            with self.subTest(fields=fields):
+                bib = "@article{A,title={Paper}," + fields + "}"
+                self.assertEqual(parse_bibtex(bib)["A"].ids, ids)
+                self.assertEqual(bib_bibcodes(bib), {"A": location})
+                paper, = bib_papers(["A"], bib)
+                self.assertEqual(paper["bibcode"], location)
+                if paper["doi"]:
+                    self.assertEqual(identifier(paper["doi"]), ids[-1])
+                    self.assertNotIn("\\", paper["doi"])
+
     def test_same_identifier_from_input_to_inbox(self):
         for raw, expected in (
             (URL, "ads:" + ADS),
@@ -77,6 +98,10 @@ class BibliographyTests(unittest.TestCase):
             "@article{A,doi={doi:2507.06357}}",
             "@article{A,doi={10.48550/arXiv.2507.06357/extra}}",
             "@article{A,eprint={2507.06357v0}}",
+            "@article{A,eprint={hal-01234567},archiveprefix={arXiv}}",
+            r"@article{A,doi={10.1234/paper\other}}",
+            "@article{A,adsurl={" + URL.replace("ui.adsabs.harvard.edu", "example.org") + "}}",
+            "@article{A,adsurl={" + URL.replace("/abs/", "/#abs/") + "},bibcode={2020A&A...600A...2S}}",
             "@article{A,eprint={2507.06357},doi={10.48550/arxiv.2507.06358}}",
             "@article{A,adsurl={" + URL + "},bibcode={2020A&A...600A...2S}}",
             "@article{A,doi=undefined}",
