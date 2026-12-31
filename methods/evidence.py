@@ -70,8 +70,24 @@ def table_values(text):
 
 
 def table_header(cells):
+    """Identify measurement headers even when the author omitted some columns."""
     names = tuple(c.casefold() for c in cells)
-    return names if names in (COLUMNS, EXTENDED_COLUMNS) else None
+    if len(set(COLUMNS).intersection(names[:4])) >= 3:
+        return names
+    return None
+
+
+def header_question(names, source, line):
+    if names in (COLUMNS, EXTENDED_COLUMNS):
+        return None
+    expected = EXTENDED_COLUMNS if len(names) > len(COLUMNS) else COLUMNS
+    missing = [name for name in expected if name not in names]
+    detail = f"Missing columns include {', '.join(missing)}. " if missing else ""
+    return (
+        f"Check the measurement header at {source} line {line}. {detail}"
+        "Use Quantity, Method, Value, Unit, optionally followed by "
+        "Sample, Uncertainty, Convention, Status in that order."
+    )
 
 
 def measurement_context(item):
@@ -104,6 +120,7 @@ def index_evidence(passages, figures, log_name, *, line_questions=None):
     measurements = []
     next_row = None
     columns = None
+    header_issue = None
     for passage in passages:
         is_log = passage["source"] == log_name
         text = passage["text"]
@@ -117,15 +134,22 @@ def index_evidence(passages, figures, log_name, *, line_questions=None):
         if header := table_header(cells):
             columns = header
             next_row = line + 1
+            header_issue = header_question(header, log_name, line)
+            if header_issue:
+                passage["tableQuestion"] = line_questions[log_name, line] = header_issue
             continue
         if next_row == line and cells:
             next_row += 1
             if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
                 continue
+            if header_issue:
+                # Keep the raw cells and one inventory question for the whole table.
+                passage["tableQuestion"] = header_issue
+                continue
             row = dict(zip(columns, cells))
             problems = list(invalid_fields(row)) if len(cells) == len(columns) else ["column count"]
             if problems:
-                line_questions[log_name, line] = (
+                passage["tableQuestion"] = line_questions[log_name, line] = (
                     f"Confirm the {', '.join(problems)} at {log_name} line {line}."
                 )
                 continue

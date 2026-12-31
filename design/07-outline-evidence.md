@@ -31,6 +31,19 @@ or uncertainties, and units containing `?` or the word `or` prompt a
 line-specific question. These rows remain passages without a measurement ID.
 The inventory performs no unit conversion.
 
+If at least three of the four base headings appear in the first four
+cells, the inventory checks the whole header. A partial or reordered
+header prompts one question at the header line. For example, adding
+only Sample and Uncertainty leaves Convention and Status unspecified.
+All rows under that header stay as raw passages. With a complete header,
+only the individual rows with invalid fields need correction.
+
+In `materials.json`, affected passages carry a `tableQuestion`. Linked
+outline review shows each question once at the first affected bullet,
+or under measurements if no bullet cites the passage. Correct the log
+and repeat the inventory and outline review. Refresh the affected
+bullets and links to use the newly indexed measurements.
+
 For an extended measurement, keep its qualifiers immediately after the
 method and value in the outline. For example, write “Fixed calibration =
 +7.30 m/s. Sample Target. Uncertainty 0.20 m/s (standard error). Status

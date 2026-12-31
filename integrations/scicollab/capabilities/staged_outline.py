@@ -161,7 +161,9 @@ def evidence_cards(records):
         if table_header(cells) or re.fullmatch(r"[| :\-]+", text):
             continue
         measurements = by_passage[p["id"]]
-        if len(cells) >= 4 and len(measurements) == 1 and cells[2] == measurements[0]["value"]:
+        if "tableQuestion" in p:
+            text = f"Unresolved measurement. {text}"
+        elif len(cells) >= 4 and len(measurements) == 1 and cells[2] == measurements[0]["value"]:
             # Preserve the original strings, including signs and trailing zeros.
             (m,) = measurements
             text = f"{m['quantity']} for {m['method']} = {m['value']} {m['unit']}."

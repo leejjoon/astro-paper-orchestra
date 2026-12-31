@@ -105,12 +105,31 @@ def measurement_warnings(text, cited, measurements):
                 yield f"Check sample, uncertainty and status for {item['id']}. Expected {context}"
 
 
+def table_warnings(rows, passages):
+    # A malformed header can affect many passages. Report its question once,
+    # at the first affected bullet or at outline level if no bullet cites it.
+    questions = {p["id"]: p["tableQuestion"] for p in passages if "tableQuestion" in p}
+    if not questions:
+        return
+    pending = dict.fromkeys(questions.values())
+    for where, _, link in rows:
+        for key in link["evidence_ids"]:
+            question = questions.get(key)
+            if question in pending:
+                yield where, question
+                del pending[question]
+    for question in pending:
+        yield "outline: measurements", question
+
+
 def claim_warnings(plan, report):
     try:
         rows = list(claim_rows(plan))
     except ValueError as exc:
         yield "outline: claim_links", str(exc)
+        yield from table_warnings([], report["passages"])
         return
+    yield from table_warnings(rows, report["passages"])
     entries = {r["id"]: r for field in ("passages", "measurements", "figures") for r in report[field]}
     figures = {row["name"]: row["id"] for row in report["figures"]}
     values = {}
