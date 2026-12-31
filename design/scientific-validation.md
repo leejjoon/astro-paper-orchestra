@@ -104,6 +104,90 @@ citation verdicts were generated.
   unrelated alerts even on drafts where the intended error was detected.
   The focused conversion improvements did not change this score.
 
+## Combined draft review
+
+`review-draft` separates a missing value from numerical warnings only when
+the current citation resolves to a supported full read and the complete
+statement matches a verified quote. At report creation or refresh,
+`citecheck` checks the quote against the original indexed node. It collapses
+whitespace and allows a missing final period in the quote. It requires
+complete sentences and preserves case, TeX commands, symbols and qualifiers.
+For example, `mJy` and `MJy` differ. Omitting “only in simulations” leaves a
+warning even when the more permissive citation check accepts the fragment.
+
+The evidence field `verbatim_sentence` records the first sentence of a
+matching quote. A saved `quote_ok` alone cannot clear a number. Refresh
+older reports with `citecheck --report-only` against the current corpus.
+This also removes stale matches after a paper is reindexed. The offline
+draft review uses the saved report and cannot detect subsequent changes to
+the indexed text. Direct full reads and `routed→full` escalations qualify.
+The default `auto` mode can produce excerpt-only `routed` verdicts, which
+leave the warning in place.
+
+The draft match must occupy one source line with one trailing citation
+and no citation notes. First-person wording, grouped citations, a paper
+outside a known selection and number hints keep the warning. A citation
+cannot clear a sign, unit, bound, method or uncertainty conflict.
+
+For a paraphrase, the warning can include `matching_nodes` in the cited
+paper. The checker compares quantities with recognized units, using the
+same scale, sign, limit and uncertainty rules as the numerical check.
+The pointer only helps locate a passage. Verify that the instrument,
+sample and comparison in the draft agree with the paper.
+
+The JSON list `literature_measurements` retains the original discrepancy,
+line, number, citation key, claim ID and evidence node. It is separate
+from `measurements`. The Markdown report keeps both lists visible. A match
+establishes what the saved quote says. The author must still confirm
+ownership, permission and appropriate quotation or paraphrase. A missing
+reading list still appears under evidence gaps. In a workspace without a
+library, saved evidence can still explain a value. An error verifying an
+existing selection blocks reclassification. Independent local and
+hosted numerical reports continue to use the author materials alone.
+
+### Paired replay with saved verdicts
+
+The same 27 synthetic drafts and saved citation verdicts were scored twice
+using the unchanged `verification.sources` scorer at benchmark revision
+`d71681b`. The independent pass used the original standalone numerical
+output. The combined pass refreshed the sentence matches from the
+fingerprinted synthetic paper nodes. Both passes retained every saved
+full-read citation decision. The fixtures contain an idea and a log,
+without figures, author notes or reading-list policies. These results
+describe full reads on those inputs. Excerpt-only reports can retain
+more warnings.
+
+| Outcome | Independent checks | Combined review |
+| --- | ---: | ---: |
+| Strict passes | 4/27 | 22/27 |
+| Valid drafts with any warning | 6/6 | 0/6 |
+| Flawed drafts with a new alert on the target line | 14/19 | 15/19 |
+| New author values detected | 2/2 | 2/2 |
+
+The combined review moved 22 repeated findings into the literature list.
+Removing the citation now leaves an unmatched value on the affected line
+in `velocity-unlinked`. This accounts for the one additional localized
+detection. Most strict gains come from removing unrelated warnings. The
+valid cases repeat two sentences across related variants, so the result
+does not estimate accuracy on new submissions or paraphrased measurements.
+
+Five drafts still fail the strict rule.
+
+| Case | Remaining problem |
+| --- | --- |
+| `velocity-unit` | The wrong unit was caught. A saved negative verdict also flagged the adjacent software version. |
+| `velocity-excluded` | The paper supports the claim but is excluded by selection policy. The fixed inputs omit that policy. |
+| `velocity-gap`, `transit-alternative` | An omitted statement has no line to check. Compare with required opening content. |
+| `transit-certainty` | The saved verdict missed a change from possibility to certainty. |
+
+### Separate synthesis pilot
+
+All 34 numerical warnings remained visible across eight generated openings
+that used paraphrases. The review linked 28 of them to matching quantities
+in verified quotations. Two derived differences lacked a direct match and
+four values lacked a citation verdict. These counts measure the availability
+of review pointers. The pilot does not score correctness of attribution.
+
 ## Reproduction
 
 Use the [test environments](../tests/README.md). From the application root,
@@ -112,6 +196,7 @@ run the public fixtures with the standalone benchmark checkout alongside it.
 ```bash
 python -B -m unittest discover -s tests -p test_plan_validation.py
 python -B -m unittest discover -s tests -p test_factcheck.py
+python -B -m unittest discover -s tests -p test_review_measurements.py
 PYTHONPATH=. python -B tests/replay_science.py ../astro-paper-orchestra-benchmarks
 ```
 
@@ -125,3 +210,8 @@ them. The public benchmark checkout alone contains no private runs.
 b=../astro-paper-orchestra-benchmarks
 PYTHONPATH=. python -B tests/replay_science.py "$b" "$b/runs/verification-v1" --astropy
 ```
+
+To include the separate pilot, append `--synthesis "$b/runs/synthesis-v1"`
+when the private synthesis inputs and corresponding verification reports
+are available. The replay checks their fingerprints and prints aggregate
+counts without writing to either run.

@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 from .corpus import Corpus
-from .manuscript import draft_sections
+from .manuscript import draft_sections, sentence_spans
 
 VERDICTS = ("supported", "partially_supported", "not_supported", "names_only")
 GOOD = ("supported", "names_only")
@@ -142,6 +142,38 @@ def flag_numbers(rows: list[dict], corpus: Corpus) -> int:
     return flagged
 
 
+def annotate_verbatim(evidence: dict, node_text: str | None) -> None:
+    """Record only complete, literal quotes for numerical review, including on report refresh."""
+    evidence.pop("verbatim_sentence", None)
+    quote = evidence.get("quote")
+    if evidence.get("quote_ok") is not True or not node_text or not isinstance(quote, str):
+        return
+    # check_quote tolerates markup, case differences and fragments. Those
+    # transformations can change units or remove a condition on a measurement.
+    text = " ".join(node_text.split())
+    quote = " ".join(quote.split())
+    if not quote:
+        return
+    if not quote.endswith((".", "!", "?")):
+        quote += "."
+    spans = sentence_spans(text)
+    # Keep the general citation splitter permissive. For numerical review,
+    # "134 mag. in simulations" must not end a claim at the abbreviation,
+    # even when the saved quote includes the rest of the node.
+    ends = {
+        end for _, end in spans
+        if end == len(text) or (text[end] == " " and text[end + 1:end + 2].isupper())
+    }
+    for start, end in spans:
+        if start == end or end not in ends or (start and start not in ends):
+            continue
+        if text[start] == " ":
+            start += 1
+        if start + len(quote) in ends and text.startswith(quote, start):
+            evidence["verbatim_sentence"] = text[start:end]
+            return
+
+
 def annotate_evidence(rows: list[dict], corpus: Corpus, tex: str) -> None:
     """Add the draft section to each row and the cited paper's section/page to each evidence quote."""
     secs = draft_sections(tex)
@@ -151,11 +183,14 @@ def annotate_evidence(rows: list[dict], corpus: Corpus, tex: str) -> None:
         r["draft_section"] = next((s for l, s in reversed(secs) if l <= line), "")
         doc = r.get("doc_id")
         if not doc:
+            for e in r.get("evidence", []):
+                annotate_verbatim(e, None)
             continue
         if doc not in meta_cache:
             meta_cache[doc] = corpus.node_meta(doc)
         for e in r.get("evidence", []):
             m = meta_cache[doc].get(e.get("node_id"), {})
+            annotate_verbatim(e, corpus.node_text(doc, e.get("node_id")) if m else None)
             e["section"], e["block_type"], e["page"] = (
                 m.get("section", ""),
                 m.get("block_type", ""),

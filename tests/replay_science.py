@@ -1,4 +1,4 @@
-"""Compare the local numerical checker with fixed, privately saved citation verdicts."""
+"""Compare separate and combined numerical review with the same saved citation verdicts."""
 
 import argparse
 import json
@@ -10,9 +10,10 @@ from utils.factcheck import check
 
 def check_units():
     """Optional cross-check. Astropy is only used by this evaluation."""
+    from math import isclose
+
     import astropy
     import astropy.units as u
-    from math import isclose
 
     from utils.factcheck import observations
     from utils.physical import SCALES, scaled
@@ -39,6 +40,7 @@ def check_units():
 
 def check_outlines(benchmarks):
     from benchmarks.outline.cases import CASES
+
     from methods.plan_validation import search_concepts, text_issue
 
     fields = 0
@@ -66,31 +68,99 @@ def check_outlines(benchmarks):
     print("Velocity and upper-limit controls passed")
 
 
+def review_values(files, report):
+    from benchmarks.__main__ import fingerprint
+
+    from citations.bibliography import bib_identities, corpus_doc_id
+    from citations.evidence import annotate_verbatim
+    from citations.manuscript import cite_occurrences
+    from pipeline.draft_review import match_citations, review_measurements
+
+    if report["inputs_sha256"] != fingerprint(files):
+        raise ValueError("Saved verification inputs changed")
+    sources = {key: files[key] for key in ("idea.md", "experimental_log.md")}
+    text = files["draft.tex"]
+    numbers = check(text, sources, detailed=True)
+    identities = bib_identities(files["references.bib"])
+    citations = match_citations(cite_occurrences(text), report["citecheck"], identities, [])
+    # Recreate the adapter's p1, p2, ... nodes for each synthetic paper.
+    # Refresh only the local quote comparison, leaving saved verdicts intact.
+    nodes = {
+        (corpus_doc_id(identities[key].bibcode), f"p{i}"): body
+        for key, sections in json.loads(files["papers.json"]).items()
+        for i, (_, body) in enumerate(sections, 1)
+    }
+    for row in citations:
+        row["evidence"] = [dict(q) for q in row["evidence"]]
+        for quote in row["evidence"]:
+            annotate_verbatim(quote, nodes.get((row["doc_id"], quote["node_id"])))
+    warnings, literature = review_measurements(text, numbers, citations)
+    return check(text, sources), warnings, literature
+
+
+def check_synthesis(run, synthesis):
+    """Count evidence pointers on separately generated openings without applying fixed-case labels."""
+    from adapters.verification import jobs
+
+    drafts = total = warnings = pointers = 0
+    for topic, cases in jobs(synthesis).items():
+        if not topic.endswith("-synthesis"):
+            continue
+        for name, files in cases.items():
+            report = json.loads((run / topic / f"{name}.json").read_text())
+            numbers, pending, _ = review_values(files, report)
+            drafts += 1
+            total += len(numbers)
+            warnings += len(pending)
+            pointers += sum(bool(row.get("matching_nodes")) for row in pending)
+    print("Synthesis drafts", drafts, "findings", total, "warnings", warnings, "with pointers", pointers)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("benchmarks", type=Path)
     parser.add_argument("run", type=Path, nargs="?")
+    parser.add_argument("--synthesis", type=Path, help="Saved synthesis directory for the optional pilot")
     parser.add_argument("--astropy", action="store_true")
     args = parser.parse_args()
+    if args.synthesis and not args.run:
+        parser.error("--synthesis requires the saved verification run")
     sys.path.insert(0, str(args.benchmarks.resolve()))
     check_outlines(args.benchmarks)
     if args.astropy:
         check_units()
     if args.run is None:
         return
-    from benchmarks.verification.suite import CONTROLS, TRIALS, VerificationSuite, compare
+    from benchmarks.verification.suite import CONTROLS, TRIALS, VerificationSuite
 
     suite = VerificationSuite()
-    results = {}
+    baseline, combined = {}, {}
+    quoted = 0
     for case in suite.cases():
         files = suite.inputs(case)
         study = CONTROLS[case][0] if case in CONTROLS else TRIALS[case].study
         report = json.loads((args.run / study / f"{case}.json").read_text())
-        sources = {key: files[key] for key in ("idea.md", "experimental_log.md")}
-        report["factcheck"] = check(files["draft.tex"], sources)
-        results[case] = suite.evaluate(case, report)
+        # Never replace a saved verdict or use the scorer's target for routing.
+        numbers, warnings, literature = review_values(files, report)
+        baseline[case] = suite.evaluate(case, {**report, "factcheck": numbers})
+        combined[case] = suite.evaluate(case, {**report, "factcheck": warnings})
+        quoted += len(literature)
+    print("Independent checks")
+    summarize(baseline)
+    print("Combined review, quoted literature values", quoted)
+    summarize(combined)
+    print("Regressions", [k for k in baseline if baseline[k]["strict"] and not combined[k]["strict"]])
+    if args.synthesis:
+        check_synthesis(args.run, args.synthesis)
+
+
+def summarize(results):
+    from benchmarks.verification.suite import CONTROLS, compare
+
     summary = compare(results)
     print("Strict passes", sum(r["strict"] for r in results.values()), "/", len(results))
+    print("Strict failures", {k: [c for c, ok in v["checks"].items() if not ok]
+                              for k, v in results.items() if not v["strict"]})
     print("Paired counts", dict(summary["counts"]))
     for kind in ("fact", "cite", "either"):
         print(kind, [k for k, v in summary["pairs"].items() if v[kind]])

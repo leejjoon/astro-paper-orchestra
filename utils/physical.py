@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from decimal import Decimal
 
+ABSENT_VALUE = "Value absent from supplied materials"
+
 
 # Dimension and decimal exponent relative to m/s, Jy, unity, s or m.
 # Test these explicit conversions against Astropy without loading a unit
@@ -78,7 +80,7 @@ class SourceIndex:
                 if draft.negative:
                     return "Sign differs from the unsigned uncertainty"
                 return "Uncertainty used as a standalone measurement"
-            return "Value absent from supplied materials"
+            return ABSENT_VALUE
         if draft.method and any(obs.method for obs in candidates):
             candidates = [obs for obs in candidates if obs.method.casefold() == draft.method.casefold()]
             if not candidates:
