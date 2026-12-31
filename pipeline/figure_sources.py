@@ -5,9 +5,10 @@ import json
 import re
 import shutil
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 
-from utils.physical import SCALES
+from utils.physical import SCALES, Observation
 
 from .workspace import WorkspaceError
 
@@ -59,6 +60,25 @@ def panel_text(panel):
         f"{p['value']} ± {p['uncertainty']} {panel['unit']} for {p['sample']}"
         for p in panel["points"]
     )
+
+
+def panel_observations(panel, source):
+    """Only the numeric fields supply evidence. A sample name can contain a number."""
+    for line, point in enumerate(panel["points"], 1):
+        value = point["value"]
+        yield Observation(
+            source=source,
+            line=line,
+            original=value,
+            literal=value.lstrip("+-"),
+            position=0,
+            magnitude=Decimal(value).copy_abs(),
+            negative=value.startswith("-"),
+            unit=panel["unit"],
+            method=point["sample"],
+            limit="",
+            uncertainty=Decimal(point["uncertainty"]),
+        )
 
 
 def register_sources(work, **files):

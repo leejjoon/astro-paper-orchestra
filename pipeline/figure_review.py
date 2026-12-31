@@ -9,7 +9,7 @@ from methods.outline import figure_warnings
 from utils.factcheck import check
 from utils.latex import document_body
 
-from .figure_sources import panel_text
+from .figure_sources import panel_observations, panel_text
 from .figures import review_inputs
 from .workspace import WorkspaceError, require
 
@@ -54,6 +54,13 @@ def check_reference(item, line, prose, panel, ambiguous):
         return
     if not panel and len(panels) == 1:
         panel = next(iter(panels))
+    data = panels.get(panel)
+    if data:
+        for term in re.findall(
+            r"\b(standard error|standard deviation|confidence interval)s?\b", prose, re.IGNORECASE
+        ):
+            if term.casefold() != data["convention"].casefold().removesuffix("s"):
+                ref["issues"].append(f"Check uncertainty convention against {data['convention']}.")
     if not check(prose, {}):
         phrase = REFERENCE.sub("", prose)
         phrase = re.sub(r"^(?:figure|fig\.?)?[\s~:,.–-]*", "", phrase, flags=re.IGNORECASE)
@@ -61,20 +68,14 @@ def check_reference(item, line, prose, panel, ambiguous):
             ref["review"] = "Wording occurs in the registered caption."
         return
     ref["review"] = "Check numerical claim against plotted values."
-    if panel not in panels:
+    if not data:
         ref["issues"].append("Numerical claim needs values for a specific panel.")
         return
-    data = panels[panel]
     ref["checkedPanel"] = panel
     ref["review"] = f"Compared numbers with panel ({panel})."
-    failures = check(prose, {"panel": panel_text(data)}, detailed=True)
+    failures = check(prose, {}, detailed=True, measurements=panel_observations(data, panel))
     for failure in failures:
         ref["issues"].append(f"{failure['number']} — {failure['issue']}.")
-    for term in re.findall(
-        r"\b(standard error|standard deviation|confidence interval)s?\b", prose, re.IGNORECASE
-    ):
-        if term.casefold() != data["convention"].casefold().removesuffix("s"):
-            ref["issues"].append(f"Check uncertainty convention against {data['convention']}.")
 
 
 def inspect_tex(text, items, issues):
@@ -86,6 +87,10 @@ def inspect_tex(text, items, issues):
         ranges.append(block.span())
         start = offset + body.count("\n", 0, block.start()) + 1
         labels = LABEL.findall(block[2])
+        first_label = LABEL.search(block[2])
+        caption_start = CAPTION.search(block[2])
+        if first_label and caption_start and first_label.start() < caption_start.start():
+            issues.append(f"L{start} place the figure label after the caption to bind its counter.")
         caption = caption_of(block[2])
         paths = GRAPHIC.findall(block[2])
         if not paths:

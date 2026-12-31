@@ -44,15 +44,13 @@ def load_figures_info(work: Workspace, *, index=None) -> list:
     return []
 
 
-def review_inputs(work, folder, *, values_only=False):
+def review_inputs(work, folder):
     """Check the copies used by this draft, including any refinement round."""
     index = folder / "info.json"
     local = None
     if index.is_file() and index.resolve() != Path(work.figures_info).resolve():
         local = {f["name"]: f for f in load_figures_info(work, index=index)}
     for entry in load_figures_info(work):
-        if values_only and "values" not in entry.get("inputs", {}):
-            continue
         name = entry["name"]
         warnings = []
         if local is not None and revision(local.get(name, {})) != revision(entry):
@@ -90,7 +88,7 @@ def plotting(work: Workspace, *, model=None, image_model=None):
 
     # Register generated figures (replacing earlier generated ones, keeping user figures).
     info = [f for f in load_figures_info(work) if f.get("source") != "plotting_agent"]
-    new_files = []
+    generated = []
     for res in results or []:
         if "image_path" not in res:
             continue
@@ -100,9 +98,10 @@ def plotting(work: Workspace, *, model=None, image_model=None):
         name = osp.basename(src)
         if any(f["name"] == name for f in info):
             raise WorkspaceError(f"Generated figure conflicts with registered figure {name}.")
-        shutil.copy(src, osp.join(work.figures, name))
-        info.append({"name": name, "caption": res.get("caption", ""), "source": "plotting_agent"})
-        new_files.append(osp.join(work.figures, name))
+        info.append({"name": name, "caption": res.get("caption") or "", "source": "plotting_agent"})
+        generated.append(src)
+    # Check all name collisions before copying any generated file.
+    new_files = [shutil.copy(src, work.figures) for src in generated]
     save_figures_info(work, info)
     work.mark("plotting", model=model, n_figures=len(new_files))
     report(t0, [work.plot_results, work.figures_info] + new_files)

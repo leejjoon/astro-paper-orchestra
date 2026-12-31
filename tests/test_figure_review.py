@@ -105,12 +105,22 @@ class FigureReviewTests(unittest.TestCase):
             ("0.20$", "0.25$", "Uncertainty differs"),
             ("for Target.", "for Comparison.", "sample differs"),
             ("for Target.", "for Target. Errors are standard deviations.", "convention"),
+            (r"shows $+7.30 \pm 0.20$ m/s for Target.", "uses standard deviations.", "convention"),
         ):
             with self.subTest(wrong=wrong):
                 self.draft.write_text(DRAFT.replace(original, wrong, 1))
                 ref = self.plot()["references"][0]
                 self.assertEqual(ref["line"], 11)
                 self.assertIn(expected, str(ref["issues"]))
+
+    def test_numeric_sample_id_is_not_a_measurement(self):
+        values = self.root / "values.json"
+        values.write_text((PLOT / "values.json").read_text().replace("Target", "Target 42"))
+        figures.add_figure(self.work, file=self.image, caption=CAPTION, values=values)
+        self.draft.write_text(DRAFT.replace(r"$+7.30 \pm 0.20$ m/s for Target", "$+42$ m/s"))
+        self.assertIn("Value absent", str(self.plot()["references"][0]["issues"]))
+        findings = verification.numerical_review(self.work, None, None)[3]
+        self.assertIn("42", [row["number"] for row in findings])
 
     def test_missing_plot_or_source_and_untracked_caption_edit(self):
         self.image.unlink()
@@ -144,6 +154,12 @@ class FigureReviewTests(unittest.TestCase):
         self.assertIn("No verified data", str(item["references"][0]["issues"]))
 
     def test_draft_structure(self):
+        self.draft.write_text(
+            DRAFT.replace(r"\label{fig:velocity}", "").replace(
+                r"\caption", r"\label{fig:velocity}\caption"
+            )
+        )
+        self.assertIn("after the caption", str(self.report()["issues"]))
         self.draft.write_text(
             DRAFT.replace(
                 r"\label{fig:velocity}", r"\label{fig:velocity}\label{fig:velocity}"
@@ -208,6 +224,30 @@ class FigureReviewTests(unittest.TestCase):
         self.assertIn("changed values", str(self.plot()["issues"]))
         self.assertFalse(self.plot()["panels"])
 
+    def test_old_round_cannot_supply_caption_notes_or_pdf_after_replacement(self):
+        figures.add_figure(
+            self.work, file=self.image, caption="Old peak +23.57 m/s.", verification="28.83 m/s."
+        )
+        folder = Path(self.work.refine_dir, "round_1")
+        shutil.copytree(self.work.figures, folder / "figures")
+        draft = folder / "final_refined_paper.tex"
+        draft.write_text("The peaks are +23.57 m/s and 28.83 m/s.")
+        self.assertFalse(verification.numerical_review(self.work, None, None)[3])
+        # Change only the registration. Image bytes stay identical. Neither
+        # the old nor the new entry has panel data.
+        figures.add_figure(
+            self.work, file=self.image, caption="New peak +23.00 m/s.", verification="28.00 m/s."
+        )
+        with patch("subprocess.run") as extract:
+            sources, findings = verification.numerical_review(self.work, None, None)[2:4]
+            extract.assert_not_called()
+        self.assertEqual([f["number"] for f in findings], ["23.57", "28.83"])
+        self.assertNotIn("Old peak", str(sources))
+        self.assertNotIn("New peak", str(sources))
+        main(["review-draft", "--workdir", self.work.root])
+        report = json.loads((folder / "final_refined_paper_review.json").read_text())
+        self.assertEqual(report["counts"]["measurements"], 2)
+
     def test_reject_invalid_inputs_and_roll_back_on_write_error(self):
         before = self.image.read_bytes()
         index = Path(self.work.figures_info).read_bytes()
@@ -227,3 +267,15 @@ class FigureReviewTests(unittest.TestCase):
             figures.add_figure(self.work, file=new, name="velocity.pdf", caption="x")
         self.assertEqual(self.image.read_bytes(), before)
         self.assertEqual(Path(self.work.figures_info).read_bytes(), index)
+
+    def test_generated_name_collision_does_not_copy_partial_results(self):
+        registered = self.image.read_bytes()
+        paths = [self.root / "fresh.png", self.root / "velocity.pdf"]
+        for path in paths:
+            path.write_bytes(b"generated")
+        with patch("methods.agents.plotting_agent.PlottingAgent") as plotter:
+            plotter.return_value.run.return_value = [{"image_path": str(p)} for p in paths]
+            with self.assertRaisesRegex(WorkspaceError, "conflicts"):
+                figures.plotting(self.work)
+        self.assertEqual(self.image.read_bytes(), registered)
+        self.assertFalse(Path(self.work.figures, "fresh.png").exists())

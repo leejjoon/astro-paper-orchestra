@@ -34,6 +34,18 @@ before writing to inspect the registration and outline, or use `--tex` to
 select a draft. The default is the latest refined draft, then the initial one.
 Review findings are advisory. Missing required inputs cause a command failure.
 
+With pdfLaTeX available, compile the example twice to resolve references.
+The second pass should show Figure 1(a) twice and Figure 1(b) once. Keep
+the label after the caption so it refers to the figure counter.
+
+```sh
+(
+    cd "$w/latex_writeup" || exit 1
+    pdflatex -no-shell-escape -halt-on-error raw_draft_paper.tex &&
+    pdflatex -no-shell-escape -halt-on-error raw_draft_paper.tex
+)
+```
+
 ## What the evidence supports
 
 - **Caption.** The registered text says that bars show standard errors. The
@@ -75,8 +87,10 @@ The report lists the previous caption, changed inputs and current references.
 Review affected lines, rerun `materials` and `review-outline` for changed evidence,
 then repeat `factcheck` and `review-draft`. Rebuild the PDF after editing.
 Registration leaves the draft and existing refinement rounds intact. If the
-draft has a different image, review withholds panel values. Rebuild from
-the updated inputs or inspect the intended version with `--tex`.
+draft has a different image or registration, the numerical checks skip the
+old caption, verification note, PDF text and panel values. This applies even
+to a plot registered without `--values`. Rebuild from the updated inputs or
+use `--tex` to inspect a draft with its own adjacent `figures/` directory.
 
 ## Input format and scope
 
@@ -98,7 +112,9 @@ undivided plot. Other data layouts can be archived with `--data` for manual revi
 The checker reads literal `figure` or `figure*` environments with
 `\includegraphics{figures/name.pdf}` or `\plotone`, a caption and a label.
 For automatic checks, place one reference and its claim on one source line,
-using e.g. `\ref{fig:velocity}(a)`. Keep distinct plots in separate floats.
+using e.g. `\ref{fig:velocity}(a)`. Write the sample after the measurement
+as in `+7.30 ± 0.20 m/s for Target`. Other wording may match a number
+without checking the sample. Keep distinct plots in separate floats.
 Review macros, multi-file documents, multiple references per line and
 prose that omits references manually. A LaTeX build remains the final
 check of typesetting and cross-reference resolution.
