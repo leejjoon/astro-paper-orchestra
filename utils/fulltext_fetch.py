@@ -26,6 +26,7 @@ from urllib.parse import urljoin
 import requests
 
 from citations.bibliography import bib_papers, corpus_doc_id as safe_bibcode
+from citations.records import arxiv_doi, doi_value
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
@@ -42,15 +43,6 @@ SLEEP = 1.5
 
 def _is_pdf(data: bytes) -> bool:
     return data[:5] == b"%PDF-" and len(data) >= MIN_BYTES
-
-
-def _arxiv_id(doi: str) -> str | None:
-    """Extract a modern or legacy arXiv identifier from a case-normalized DOI."""
-    match = re.fullmatch(
-        r"10\.48550/arxiv\.((?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z.-]*/[0-9]{7})(?:v[1-9][0-9]*)?)",
-        doi, re.IGNORECASE,
-    )
-    return match[1] if match else None
 
 
 def _is_epub(path: str) -> bool:
@@ -126,7 +118,9 @@ def fetch_all(papers: List[Dict], sources_dir: str, retry_failed: bool = False) 
             manifest = json.load(f)
     session = requests.Session()
     for p in papers:
-        bib, doi = p.get("bibcode"), p.get("doi")
+        bib = p.get("bibcode")
+        raw = p.get("doi") or ""
+        doi = doi_value(raw)
         if not bib:
             continue
         stem = os.path.join(sources_dir, safe_bibcode(bib))
@@ -143,17 +137,16 @@ def fetch_all(papers: List[Dict], sources_dir: str, retry_failed: bool = False) 
             continue
         rec = {"key": p.get("key"), "doi": doi, "tried": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         if not doi:
-            rec.update(status="failed", reason="no DOI (book, atlas or not a journal article?)")
+            reason = "no DOI (book, atlas or not a journal article?)"
+            if raw:
+                kind = "arXiv DOI" if "10.48550/" in raw else "DOI"
+                reason = f"Invalid {kind}. Check the bibliography."
+            rec.update(status="failed", reason=reason)
             manifest[bib] = rec
             continue
-        if doi.startswith("10.48550/"):
+        if arxiv_id := arxiv_doi(doi):
             # ADS merges an e-print into its published version, so an arXiv DOI on the ADS
             # record means there is no published version: arXiv is the only version.
-            arxiv_id = _arxiv_id(doi)
-            if not arxiv_id:
-                rec.update(status="failed", reason="Invalid arXiv DOI. Check the bibliography.")
-                manifest[bib] = rec
-                continue
             rec["arxiv_only"] = True
             url = f"https://arxiv.org/pdf/{arxiv_id}"
             r = _get(session, url)
@@ -210,11 +203,11 @@ def wanted_list(papers: List[Dict], manifest: Dict[str, Dict], has_fulltext, cit
             continue
         rec = manifest.get(bib, {}) if bib else {}
         meta = citation_map.get(p["key"], {})
-        doi = p.get("doi")
-        arxiv_id = _arxiv_id(doi or "")
+        doi = doi_value(p.get("doi") or "")
+        arxiv_id = arxiv_doi(doi or "")
         arxiv_only = bool(arxiv_id)
         links = {}
-        if doi and not doi.startswith("10.48550/"):
+        if doi and not arxiv_id:
             links["publisher"] = f"https://doi.org/{doi}"
         if bib and not bib.startswith("doi-"):
             links["ads"] = f"https://ui.adsabs.harvard.edu/abs/{bib}/abstract"

@@ -3,15 +3,14 @@
 import re
 from pathlib import Path
 from typing import Literal
-from urllib.parse import unquote
 
-import bibtexparser
 import yaml
-from bibtexparser.bibdatabase import COMMON_STRINGS, UndefinedString
-from bibtexparser.bparser import BibTexParser
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
+
+from citations.publication import author_year
+from citations.records import identifier, parse_bibtex
 
 Decision = Literal["must_cite", "may_cite", "pending_review", "excluded"]
 KEY = re.compile(r"[A-Za-z0-9_:.+/&-]+")
@@ -56,55 +55,23 @@ def input_files(folder):
     yield from sorted((folder / "papers").glob("*.[pP][dD][fF]"))
 
 
-def identifier(value):
-    value = value.strip()
-    value = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", value, flags=re.IGNORECASE)
-    if re.fullmatch(r"10\.\d+/\S+", value):
-        return "doi:" + value.lower()
-    value = re.sub(r"^(?:arxiv:\s*|https?://arxiv.org/abs/)", "", value, flags=re.IGNORECASE)
-    if re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-zA-Z.-]+/\d{7})(?:v\d+)?", value):
-        return "arxiv:" + re.sub(r"v\d+$", "", value)
-    value = re.sub(r"^ads:\s*", "", value, flags=re.IGNORECASE)
-    if re.fullmatch(r"\d{4}[A-Za-z0-9.&+-]{15}", value):
-        return "ads:" + value
-    return None
-
-
-def bib_entries(path, problems, *, strings=None):
-    parser = BibTexParser(ignore_nonstandard_types=False, common_strings=True)
-    raw = path.read_text()
-    try:
-        database = bibtexparser.loads(raw, parser=parser)
-    except UndefinedString as exc:
-        raise ValueError(f"{path.name}: undefined BibTeX string {exc}") from exc
-    if raw.strip() and not database.entries and "@" in raw:
-        raise ValueError(f"{path.name}: no readable BibTeX entries")
-    if any(comment.lstrip().startswith("@") for comment in database.comments):
-        raise ValueError(f"{path.name}: malformed BibTeX entry")
-    if strings is not None:
-        # The parser expands concatenated values. Exclude its implicit month names.
-        strings.update(
-            (name, value) for name, value in database.strings.items() if COMMON_STRINGS.get(name) != value
-        )
-    for entry in database.entries:
-        key = entry["ID"]
+def bib_entries(path, problems, *, strings=None, parsed=None):
+    if parsed is None:
+        parsed = parse_bibtex(path.read_text(), source=path.name, strings=strings)
+    for key, item in parsed.items():
+        entry = item.fields
         if not KEY.fullmatch(key):
             raise ValueError(f"{path.name}: unsupported citation key {key!r}")
         title = entry.get("title", "").strip()
         if not title:
             problems.append(f"{path.name}: unresolved title for {key}")
             continue
-        ads = unquote(entry.get("adsurl", "").split("/abs/")[-1].split("/")[0])
-        ids = [
-            identifier(v)
-            for v in (entry.get("doi", ""), entry.get("eprint", ""), entry.get("bibcode", ""), ads)
-        ]
         yield {
             "key": key,
             "entry": entry,
             "title": title,
-            "ids": sorted(set(filter(None, ids))),
-            "year": entry.get("year", ""),
+            "ids": list(item.ids),
+            "year": author_year(entry),
             "date": entry.get("date", ""),
             "authors": [a.strip() for a in entry.get("author", "").split(" and ") if a.strip()],
             "venue": entry.get("journal") or entry.get("booktitle", ""),
@@ -124,6 +91,11 @@ def author_records(folder: Path, lookup, problems):
     for name in ("must_cite.bib", "references.bib"):
         if (folder / name).exists():
             records.extend(bib_entries(folder / name, problems))
+    seen = set()
+    for record in records:
+        if record["key"] in seen:
+            raise ValueError(f"Duplicate BibTeX key {record['key']} across author files.")
+        seen.add(record["key"])
     for name in ("must_cite.txt", "references.txt"):
         path = folder / name
         if not path.exists():
@@ -157,7 +129,7 @@ def author_records(folder: Path, lookup, problems):
             if pdf.is_encrypted or not len(pdf.pages):
                 raise ValueError("Unreadable PDF")
             metadata = pdf.metadata or {}
-            doi = identifier(str(metadata.get("/doi", metadata.get("/DOI", ""))))
+            doi = identifier(str(metadata.get("/doi", metadata.get("/DOI", ""))), "doi")
         except (PdfReadError, ValueError, OSError, KeyError):
             problems.append(f"{path.name}: unreadable or encrypted PDF")
             continue

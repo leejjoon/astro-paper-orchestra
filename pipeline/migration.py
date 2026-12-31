@@ -5,9 +5,10 @@ from pathlib import Path
 from bibtexparser.customization import splitname
 from bibtexparser.latexenc import latex_to_unicode
 
-from citations.bibliography import bib_entry_texts, bib_identities, changed_references
-from methods.literature_inputs import Policy, bib_entries, identifier
-from methods.literature_library import Library, compatible_ids, title_id, writer_files
+from citations.bibliography import bib_identities, changed_references
+from citations.records import compatible_ids, identifier, parse_bibtex
+from methods.literature_inputs import Policy, bib_entries
+from methods.literature_library import Library, title_id, writer_files
 
 from .research import (
     check_citations,
@@ -44,9 +45,8 @@ def _legacy_papers(work, bindings):
     if not bib.is_file():
         bib = Path(work.latex) / "references.bib"
     require(bib, "Restore the previous bibliography before migrating.")
-    text = bib.read_text()
-    entries = bib_entry_texts(text)
-    identities = bib_identities(text)
+    strings = {}
+    entries = parse_bibtex(bib.read_text(), source=bib.name, strings=strings)
     extra_ids = {}
     for binding in bindings:
         key, _, raw = binding.partition("=")
@@ -56,11 +56,8 @@ def _legacy_papers(work, bindings):
         extra_ids[key] = ref
 
     library = Library({}, Policy(), "library-only", work.config["research_cutoff"])
-    strings = {}
-    for paper in bib_entries(bib, library.problems, strings=strings):
+    for paper in bib_entries(bib, library.problems, parsed=entries):
         key = paper["key"]
-        if key not in identities or key in library.papers:
-            raise WorkspaceError(f"Duplicate or unreadable BibTeX key {key} in {bib}.")
         row = citation_map.get(key, {})
         if not isinstance(row, dict) or row.get("citation_key", key) != key:
             raise WorkspaceError(f"Conflicting citation map key {key}.")
@@ -81,10 +78,13 @@ def _legacy_papers(work, bindings):
         if not paper["authors"]:
             paper["authors"] = authors
         ids = set(paper["ids"])
-        for value in (row.get("doi"), row.get("bibcode"), row.get("arxiv"), extra_ids.get(key)):
+        for scheme, value in (
+            ("doi", row.get("doi")), ("ads", row.get("bibcode")),
+            ("arxiv", row.get("arxiv")), (None, extra_ids.get(key)),
+        ):
             if not value:
                 continue
-            ref = identifier(str(value))
+            ref = identifier(str(value), scheme)
             if not ref or not compatible_ids([ref], ids):
                 raise WorkspaceError(f"Conflicting identifier for {key}.")
             ids.add(ref)
@@ -99,7 +99,7 @@ def _legacy_papers(work, bindings):
         if matched != key:
             raise WorkspaceError(f"Ambiguous legacy paper {key}. Check duplicate titles and identifiers.")
         saved = library.papers[key]
-        saved["legacy_entry"] = {"fields": paper["entry"], "ids": paper["ids"], "text": entries[key]}
+        saved["legacy_entry"] = {"fields": paper["entry"], "ids": paper["ids"], "text": entries[key].text}
         if row.get("policy"):
             if row["policy"] not in {"must_cite", "may_cite", "excluded", "pending_review"}:
                 raise WorkspaceError(f"Unknown legacy policy for {key}.")

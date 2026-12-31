@@ -9,12 +9,12 @@ from pathlib import Path
 import requests
 import yaml
 
+from citations.records import compatible_ids
 from methods.literature_inputs import author_records, input_files, load_policy
 from methods.literature_library import (
     Library,
     catalog_paper,
     check_exclusions,
-    compatible_ids,
     writer_files,
 )
 from utils import step_problems
