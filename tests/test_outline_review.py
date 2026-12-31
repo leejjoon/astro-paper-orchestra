@@ -7,6 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from methods.literature_tasks import search_tasks
 from methods.materials import inventory, quantities, render_inventory
 from methods.outline import body_headings, outline_parts, review_warnings
 from pipeline.cli import main
@@ -32,6 +33,22 @@ def warnings(outline, log="", figures=(), template=r"\section{Results}"):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_optional_and_malformed_search_lists(self):
+        outline = plan("Results")
+        sub = outline["section_plan"][0]["subsections"][0]
+        sub["citation_hints"] = None
+        outline["intro_related_work_plan"] = None
+        self.assertFalse(warnings(outline))
+        self.assertEqual(search_tasks(outline), [])
+        intro = {"search_directions": None}
+        outline["intro_related_work_plan"] = {"introduction_strategy": intro}
+        self.assertFalse(warnings(outline))
+        for value in ("stellar variability", [{}]):
+            intro["search_directions"] = value
+            self.assertIn("list of search phrases", warnings(outline))
+            with self.assertRaisesRegex(ValueError, "search_directions"):
+                search_tasks(outline)
+
     def test_journal_instructions(self):
         for name in ("aastex7", "openjournal", "iclr2025", "cvpr2025"):
             folder = ROOT / "templates" / name

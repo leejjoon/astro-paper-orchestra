@@ -146,15 +146,21 @@ def interpretation_warnings(plan, idea, log):
     for i, part in enumerate(related.get("subsections", []), 1):
         for field in ("subsection_title", "limitation_hypothesis", "sota_investigation_mission"):
             yield from check(f"related work {i} {field}", part.get(field))
-    searches = []
-    for i, task in enumerate(search_tasks(plan), 1):
-        yield from check(f"search {i}", task["focus"])
-        searches.append(task["focus"].casefold())
+    coverage = {"body": body}
+    try:
+        tasks = search_tasks(plan)
+    except ValueError as exc:
+        yield "outline: searches", str(exc)
+    else:
+        coverage["searches"] = []
+        for i, task in enumerate(tasks, 1):
+            yield from check(f"search {i}", task["focus"])
+            coverage["searches"].append(task["focus"].casefold())
     for line, text in enumerate(idea.splitlines(), 1):
         label, _, topic = text.partition(":")
         topic = topic.strip().casefold()
         if label.strip().casefold() == "alternative" and topic:
-            for where, texts in (("body", body), ("searches", searches)):
+            for where, texts in coverage.items():
                 if not any(topic in value for value in texts):
                     yield "outline: " + where, f"Check coverage of the alternative on idea line {line}."
 
