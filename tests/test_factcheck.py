@@ -57,8 +57,9 @@ class NumericalChecks(unittest.TestCase):
         for value in ("Offset –7.3", r"$\approx - 7.3$", r"$\sim-$7.3", "< - 7.3", "-$7.3$"):
             with self.subTest(value=value):
                 measurement = value + " m/s"
-                self.assertEqual(check(measurement, {"log": "-7.3 m/s"}), [])
-                self.assertEqual(check("-7.3 m/s", {"log": measurement}), [])
+                expected = "< -7.3 m/s" if value.startswith("<") else "-7.3 m/s"
+                self.assertEqual(check(measurement, {"log": expected}), [])
+                self.assertEqual(check(expected, {"log": measurement}), [])
                 for draft, source in ((measurement, "+7.3 m/s"), ("7.3 m/s", measurement)):
                     (finding,) = check(draft, {"log": source}, detailed=True)
                     self.assertIn("Sign", finding["issue"])
@@ -143,3 +144,29 @@ class NumericalChecks(unittest.TestCase):
         self.assertEqual(check("Speed 5 m/s.", sources), [])
         self.assertEqual(len(check("Speed 5 km/s.", sources)), 1)
         self.assertEqual(check(r"$45\,000$ samples.", {"log": "45000 samples."}), [])
+
+    def test_quantity_pairs(self):
+        path = Path(__file__).resolve().parents[1] / "design/examples/factcheck/quantities.json"
+        for log, draft, reason in json.loads(path.read_text()):
+            with self.subTest(draft=draft, log=log):
+                findings = check(draft, {"log": log}, detailed=True)
+                if not reason:
+                    self.assertEqual(findings, [])
+                else:
+                    (finding,) = findings
+                    self.assertTrue(finding["issue"].startswith(reason), finding)
+
+    def test_measurement_provenance_and_precision(self):
+        from utils.factcheck import observations
+
+        line = "| Velocity offset | Cross correlation | −2.40 | km/s |"
+        (obs,) = observations({"log.md": "# Offsets\n" + line})
+        self.assertEqual((obs.source, obs.line, obs.original), ("log.md", 2, line))
+        self.assertEqual((obs.method, obs.literal, obs.negative), ("Cross correlation", "2.40", True))
+        self.assertEqual(str(obs.magnitude), "2.40")
+
+    def test_uncertainty_with_repeated_units_is_part_of_one_observation(self):
+        log = {"log": "7.3 m/s ± 0.4 m/s. Another error was 0.5 m/s."}
+        self.assertEqual(check("0.0073 ± 0.0004 km/s", log), [])
+        row, = check("7.3 m/s ± 0.5 m/s", log, detailed=True)
+        self.assertIn("Uncertainty", row["issue"])

@@ -1,0 +1,22 @@
+[
+  ["-2.40 km/s", "-2400 m/s", null],
+  ["-2.40 km/s", "+2400 m/s", "Sign"],
+  ["+7.3 m/s", "0.0073 km/s", null],
+  ["7.3 m/s", "7.3 s", "Unit"],
+  ["7.3 m/s", "7.3 mJy", "Unit"],
+  ["7.3 m/s", "7.3 km/s", "Unit"],
+  ["-2.40 ± 0.08 km/s", "$-2400 \\pm 80$ m/s", null],
+  ["-2.40 ± 0.08 km/s. Another value 90 m/s.", "-2400 ± 90 m/s", "Uncertainty"],
+  ["7.3 ± 0.4 m/s", "7.3 m/s", "Uncertainty"],
+  ["7.3 ± 0.4 m/s", "0.4 m/s", "Uncertainty"],
+  ["< -7.3 m/s", "-7.3 m/s", "Limit"],
+  ["| Flux density upper limit | Aperture photometry | 0.35 | mJy |", "$\\leq 350$ uJy", null],
+  ["| Flux density upper limit | Aperture photometry | 0.35 | mJy |", "350 µJy", "Limit"],
+  ["<0.35 mJy", ">350 uJy", "Limit"],
+  ["820 ppm", "0.082\\%", null],
+  ["820 ppm", "820 percent", "Unit"],
+  ["| Velocity offset | Cross correlation | -2.40 | km/s |", "-2400 m/s for Cross correlation", null],
+  ["| Velocity offset | Cross correlation | -2.40 | km/s |", "-2400 m/s for Line centroid", "Method"],
+  ["7.3 m/s for sample A", "0.0073 km/s for sample B", "Method"],
+  ["1.00000000000001 km/s", "1000 m/s", "Value"]
+]

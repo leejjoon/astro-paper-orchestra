@@ -9,8 +9,9 @@ from decimal import Decimal
 from jsonschema import Draft202012Validator
 from scicollab.worker_sdk import CapabilityMeta, UIHints
 
-from methods.evidence import COLUMNS, FILE, quantities, table_values
+from methods.evidence import COLUMNS, FILE, table_values
 from methods.outline_review import body_headings
+from methods.plan_validation import LINE_CONTEXTS, SURVEYS, staged_plan_issue, text_issue
 
 from ..artifacts import invalid
 from ..outline_schema import TEXT, choices, record, schema_issue
@@ -36,12 +37,6 @@ the result it illustrates. The worker will insert the exact records and attach t
 Do not rewrite measurements or filenames. For author_question give one short question ending
 in ? about a missing detail that must be resolved for this section, or an empty string if none
 is needed. If a section has no records, ask what is needed for that section."""
-)
-
-SURVEYS = ("2MASS", "2MRS", "2dF", "2dFGRS", "6dF", "6dFGS", "4MOST")
-LINE_CONTEXTS = (
-    "neutral hydrogen", "hydrogen", "H I", "HI", "line", "emission", "absorption",
-    "intensity mapping", "cosmology", "tomography", "reionization", "signal", "power spectrum",
 )
 
 RESEARCH = (
@@ -107,18 +102,6 @@ INTERROGATIVE = re.compile(
 )
 
 SEARCH_FIELDS = {"query_a", "query_b", "query_c", "first.query", "second.query", "first.topic", "second.topic"}
-SEARCH_TERM = re.compile(
-    rf"(?<![\w.+−-])(?:{'|'.join(SURVEYS)}|"
-    r"(?:H\s*I|neutral\s+hydrogen)[\s-]+21(?:\s*|-)cm|"
-    rf"21(?:\s*|-)cm(?=[\s-]+(?:{'|'.join(LINE_CONTEXTS)})\b))\b",
-    re.IGNORECASE,
-)
-RESULT_LANGUAGE = re.compile(
-    r"\b(?:we|our|this study|found|finds?|shows?|showed|shown|reveals?|revealed|"
-    r"detect(?:s|ed|ion|ions)?|confirm(?:s|ed|ation)?|measures?|measured|"
-    r"demonstrates?|demonstrated|proves?|proved|observed|exhibits?|is|are|was|were|has|have)\b",
-    re.IGNORECASE,
-)
 
 
 def question_punctuation(text):
@@ -243,16 +226,12 @@ def stage_requests(materials, records, cutoff, *, v31=False):
     return sections, cards, requests
 
 
-def validate_reply(stage, value, schema, numbers, *, cutoff, repairs=None):
+def validate_reply(stage, value, schema, *, cutoff, repairs=None):
     if issue := schema_issue(Draft202012Validator(schema), value):
         raise rejected(stage, *issue)
 
     if repairs is not None:
         value = prepare_questions(stage, value, repairs)
-
-    # Mask the configured month as a whole in literature prose only. Do not
-    # add its year or month to the set of allowed experimental measurements.
-    date = re.compile(r"(?<![\w.+-])" + re.escape(cutoff) + r"(?![\w+-]|\.\d)")
 
     def check(fields, prefix=""):
         for key, field in fields.items():
@@ -269,17 +248,12 @@ def validate_reply(stage, value, schema, numbers, *, cutoff, repairs=None):
                 raise rejected(stage, path, "too_long")
             if FILE.search(text):
                 raise rejected(stage, path, "filename")
-            prose = date.sub("cutoff", text) if stage == RESEARCH_ID else text
-            if stage == RESEARCH_ID and path in SEARCH_FIELDS:
-                # A query is one phrase, even when the model wraps it. Retain a
-                # word so "2MASS 999)" cannot turn into a leading list marker.
-                prose = " ".join(prose.split())
-                if SEARCH_TERM.search(prose):
-                    if RESULT_LANGUAGE.search(prose):
-                        raise rejected(stage, path, "unexpected_number")
-                    prose = SEARCH_TERM.sub("term ", prose)
-            if any(n not in numbers for n, _ in quantities(prose)):
-                raise rejected(stage, path, "unexpected_number")
+            issue = text_issue(
+                text, search=stage == RESEARCH_ID and path in SEARCH_FIELDS,
+                cutoff=cutoff if stage == RESEARCH_ID else None,
+            )
+            if issue:
+                raise rejected(stage, path, issue)
             if key.endswith("_question") and not text.endswith("?"):
                 raise rejected(stage, path, "question_mark")
 
@@ -383,7 +357,6 @@ class StagedOutline(Outline):
             materials, records, ctx.inputs.research_cutoff, v31=self.v31
         )
         repairs = [] if self.v31 else None
-        numbers = {n for n, _ in quantities(materials["experimental_log"])}
         plan = {"plotting_plan": []}
         calls = []
         for call_id, messages, schema in requests:
@@ -394,7 +367,6 @@ class StagedOutline(Outline):
                 call_id,
                 result.structured,
                 schema,
-                numbers,
                 cutoff=ctx.inputs.research_cutoff,
                 repairs=repairs,
             )
@@ -413,6 +385,8 @@ class StagedOutline(Outline):
                     "systemPromptSha256": hashlib.sha256(messages[0]["content"].encode()).hexdigest(),
                 }
             )
+        if issue := staged_plan_issue(plan, cards, ctx.inputs.research_cutoff):
+            raise rejected("assembled plan", *issue)
         if len({(c["usage"]["provider"], c["usage"]["model"]) for c in calls}) != 1:
             raise rejected("model binding")
         total = {key: sum(c["usage"][key] for c in calls) for key in ("inputTokens", "outputTokens")}

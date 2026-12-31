@@ -170,6 +170,30 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(topic["subsection_title"], reply[source]["topic"])
                     self.assertEqual(topic["limitation_search_queries"], [reply[source]["query"]])
 
+    async def test_log_numbers_never_authorize_unlinked_claims_or_search_results(self):
+        self.t.artifacts["experimentalLog"] = b"2 groups of 21 targets in 2026 and 11 controls."
+        for host in (StagedOutlineHost, StagedOutline31Host):
+            self.host = host(self.t, "test")
+            reply = research()
+            if host is StagedOutline31Host:
+                del reply["overview"]
+            for concept in (
+                "2MASS sample of 21 stars", "2MASS 2. Sources", "2MASS through 2026-11",
+                "21 cm emission appeared toward the target", "2MASS yielded a detection",
+                "21 cm emission from 2 stars", "The target exhibits emission",
+            ):
+                with self.subTest(host=host, concept=concept):
+                    self.t.generate.side_effect = [generation(body()), generation(dict(reply, query_a=concept))]
+                    with self.assertRaises(ApplicationError):
+                        await self.execute()
+                    self.t.write_artifact_bytes.assert_not_awaited()
+            reply["query_a"] = "2MASS source detection completeness"
+            self.t.generate.side_effect = [generation(body()), generation(reply)]
+            _, outline = await self.execute()
+            intro = outline["intro_related_work_plan"]["introduction_strategy"]
+            self.assertEqual(intro["search_directions"][0], reply["query_a"])
+            self.t.write_artifact_bytes.reset_mock()
+
     async def test_search_term_at_start_cannot_hide_a_number_or_assert_a_result(self):
         # Coincidental log values are not evidence for a detection or a survey result.
         self.t.artifacts["experimentalLog"] = b"Compared 2 methods on 21 records."

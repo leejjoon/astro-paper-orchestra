@@ -1,0 +1,88 @@
+"""Exact comparison of quantities extracted from a source or manuscript line."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+
+# Dimension and decimal exponent relative to m/s, Jy, unity, s or m.
+# Test these explicit conversions against Astropy without loading a unit
+# parser in the text-only worker. A unit is case sensitive.
+SCALES = {
+    "cm/s": ("velocity", -2), "m/s": ("velocity", 0), "km/s": ("velocity", 3),
+    "Jy": ("flux", 0), "mJy": ("flux", -3), "uJy": ("flux", -6),
+    "%": ("fraction", -2), "ppm": ("fraction", -6),
+    "s": ("time", 0), "ms": ("time", -3),
+    "cm": ("length", -2), "m": ("length", 0), "km": ("length", 3),
+}
+
+
+def scaled(value, unit):
+    """Move the decimal point exactly without rounding to a float or a tolerance."""
+    dimension, power = SCALES[unit]
+    sign, digits, exponent = value.as_tuple()
+    return dimension, Decimal((sign, digits, exponent + power))
+
+
+@dataclass(frozen=True)
+class Observation:
+    source: str
+    line: int
+    original: str
+    literal: str
+    position: int
+    magnitude: Decimal
+    negative: bool
+    unit: str
+    method: str
+    limit: str
+    uncertainty: Decimal | None
+
+    def error_size(self):
+        if self.unit and self.uncertainty is not None:
+            return scaled(self.uncertainty, self.unit)
+        return self.uncertainty
+
+
+class SourceIndex:
+    """Match one complete observation. Never combine signs, methods or errors across rows."""
+
+    def __init__(self, observations):
+        self.literal = {}
+        self.physical = {}
+        self.errors = set()
+        for obs in observations:
+            self.literal.setdefault(obs.magnitude, []).append(obs)
+            if obs.uncertainty is not None:
+                self.errors.add(obs.error_size())
+            if obs.unit:
+                key = scaled(obs.magnitude, obs.unit)
+                self.physical.setdefault(key, []).append(obs)
+
+    def conflict(self, draft):
+        candidates = self.literal.get(draft.magnitude, [])
+        if draft.unit:
+            equivalent = self.physical.get(scaled(draft.magnitude, draft.unit))
+            if equivalent:
+                candidates = equivalent
+            elif units := {obs.unit for obs in candidates if obs.unit}:
+                return "Unit differs from " + ", ".join(sorted(units))
+        if not candidates:
+            key = scaled(draft.magnitude, draft.unit) if draft.unit else draft.magnitude
+            if key in self.errors:
+                if draft.negative:
+                    return "Sign differs from the unsigned uncertainty"
+                return "Uncertainty used as a standalone measurement"
+            return "Value absent from supplied materials"
+        if draft.method and any(obs.method for obs in candidates):
+            candidates = [obs for obs in candidates if obs.method.casefold() == draft.method.casefold()]
+            if not candidates:
+                return "Method or sample differs from supplied materials"
+        candidates = [obs for obs in candidates if obs.negative == draft.negative]
+        if not candidates:
+            return "Sign differs from supplied materials"
+        candidates = [obs for obs in candidates if obs.limit == draft.limit]
+        if not candidates:
+            return "Limit differs from supplied materials"
+        if not any(obs.error_size() == draft.error_size() for obs in candidates):
+            return "Uncertainty differs from supplied materials"
+        return None
