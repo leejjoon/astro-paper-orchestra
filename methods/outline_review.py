@@ -16,10 +16,10 @@ NOVELTY = re.compile(
 TEX_REF = re.compile(r"\\(?:eqref|ref|autoref)\{([^{}]+)\}")
 LABEL = re.compile(r"\\label\{([^{}]+)\}")
 DISCOVERY = re.compile(
-    r"\b(?:confirmed (?:discovery|detection|signal|(?:exo)?planet)|"
+    r"\b(?:(?<!no )confirmed (?:discovery|detections?|signals?|(?:exo)?planets?)|"
     r"(?:discovery|confirmation) of (?:a |an |the )?(?:new )?(?:exo)?planet|"
     r"(?:our|the target's) (?:detected |confirmed )?(?:exo)?planet|"
-    r"(?:our |the )?target (?:hosts|exhibits|is known to|has (?:an? )?(?:exo)?planet))\b",
+    r"(?:our |the )?target (?:hosts|is known to|has (?:an? )?(?:exo)?planet))\b",
     re.IGNORECASE,
 )
 FIELD_QUESTION = re.compile(r"(?:what|which) (?:was |is )?(?:the )?(.+?)(?: (?:was |is )?used)?")
@@ -112,6 +112,8 @@ def interpretation_warnings(plan, idea, log):
                 missing[words(field[1])] = number
             else:
                 supplied.add(words(field[1]))
+    # A value in one observing run cannot answer a gap in another.
+    supplied.difference_update(missing)
 
     def check(where, text):
         if text and DISCOVERY.search(text):
@@ -143,8 +145,12 @@ def interpretation_warnings(plan, idea, log):
     for field in ("hook_hypothesis", "problem_gap_hypothesis"):
         yield from check(field, intro.get(field))
     related = research.get("related_work_strategy") or {}
+    yield from check("related work overview", related.get("overview"))
     for i, part in enumerate(related.get("subsections", []), 1):
-        for field in ("subsection_title", "limitation_hypothesis", "sota_investigation_mission"):
+        for field in (
+            "subsection_title", "limitation_hypothesis", "sota_investigation_mission",
+            "methodology_cluster", "bridge_to_our_method",
+        ):
             yield from check(f"related work {i} {field}", part.get(field))
     coverage = {"body": body}
     try:

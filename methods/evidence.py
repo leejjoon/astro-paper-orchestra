@@ -37,8 +37,9 @@ def quantities(text):
 # "the <quantity> was <value> <unit> for <method>" comparison form.
 COLUMNS = ("quantity", "method", "value", "unit")
 EXTENDED_COLUMNS = COLUMNS + ("sample", "uncertainty", "convention", "status")
-MISSING = re.compile(r"(?:\?+|unknown|missing|TBD|TODO|FIXME)?", re.IGNORECASE)
-METADATA = re.compile(r"([A-Za-z][\w -]{0,60}):\s*(.*)")
+MISSING = re.compile(r"(?:\?+|unknown|missing|TBD|TODO|FIXME|N/A)\.?", re.IGNORECASE)
+# A line introducing a list can end in a colon. Only inspect inline values.
+METADATA = re.compile(r"([A-Za-z][\w -]{0,60}):\s*(\S.*)")
 COMPARISON = re.compile(r"\bthe (?P<quantity>[\w -]{1,80}?) (?:was|is) (?=[+\-−.\d])", re.IGNORECASE)
 PAIR = re.compile(
     r"(?P<value>[-+−]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)\s+"
@@ -85,8 +86,10 @@ def measurement_context(item):
 def invalid_fields(row):
     for name, value in row.items():
         if (
-            MISSING.fullmatch(value)
-            or (name == "unit" and re.search(r"\?|\bor\b", value, re.IGNORECASE))
+            not value
+            or MISSING.fullmatch(value)
+            or value.endswith("?")
+            or (name == "unit" and re.search(r"\?|\sor\s", value, re.IGNORECASE))
             or (name in ("value", "uncertainty") and not NUMBER.fullmatch(value.replace("−", "-")))
             or (name == "uncertainty" and value.startswith(("-", "−")))
         ):

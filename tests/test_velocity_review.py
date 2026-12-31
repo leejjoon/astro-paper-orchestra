@@ -131,6 +131,7 @@ class VelocityReviewTests(unittest.TestCase):
             ("unit", "m/s", ""),
             ("uncertainty", "0.20", "unknown"),
             ("status", "provisional", "?"),
+            ("status", "provisional", "provisional?"),
         ):
             with self.subTest(field=field, value=replacement):
                 changed = self.log.replace(original, original.replace(value, replacement))
