@@ -3,6 +3,8 @@
 Run `research` after reviewing the outline. Start with the author's own papers
 or ask the catalog for candidates. Read the reasons and decide which papers the
 writer can use. Neither `research` nor `review-literature` generates prose.
+See [bibliographic records and compatibility](bibliography.md) for identifier
+matching, publication date sources and recovery of saved reviews.
 
 ## Try the offline example
 

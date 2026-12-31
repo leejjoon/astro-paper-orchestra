@@ -189,6 +189,8 @@ def _citations(work, occurrences, report_path, allowed, identities, changed, gap
             gaps.append(f"Line {item['line']} · {key} differs from the approved bibliography.")
         elif len(rows) > 1:
             result["explanation"] = "Multiple saved verdicts have this claim ID."
+        elif rows and "paper_binding" in rows[0] and rows[0]["paper_binding"] != identity.binding:
+            result["explanation"] = "Bibliographic identity changed. Rerun citecheck."
         elif not rows and saved:
             result["explanation"] = "This citation has no matching verdict in the saved report."
         else:

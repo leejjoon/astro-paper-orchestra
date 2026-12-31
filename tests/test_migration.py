@@ -122,6 +122,27 @@ class MigrationTests(unittest.TestCase):
             drafting.check_manuscript(self.work, self.latest)
         self.assertEqual(self.latest.with_name("references.bib").read_text(), bib)
 
+    def test_string_doi_survives_migration_research_and_writer_validation(self):
+        from citations.bibliography import bib_papers
+
+        bib = '@string{pub="https://doi.org/10.1234/"}\n' + self.bib.replace(
+            "title={Comparison survey}", 'title={Comparison survey}, doi=pub # "Case"'
+        )
+        self.replace_bibliographies(bib)
+        self.cli("--apply")
+        work = self.work
+        original = self.latest.with_name("references.bib").read_bytes()
+        frozen = self.root / "catalog.json"
+        atlas = {"bibcode": ADS, "title": "Observing program", "year": 2020}
+        frozen.write_text(json.dumps({"identifier": {"ads:" + ADS: [atlas]}}))
+        for opts in ({"mode": "library-only", "frozen": frozen}, {"review": True}):
+            research(work, **opts)
+            self.assertEqual(read_json(reading_list(work))["papers"]["Other"]["ids"], ["doi:10.1234/case"])
+            drafting.check_manuscript(work, self.latest)
+            paper, = bib_papers(["Other"], work.library_bib())
+            self.assertEqual(paper["bibcode"], "doi-10.1234_Case")
+            self.assertEqual(self.latest.with_name("references.bib").read_bytes(), original)
+
     def test_adopt_and_continue_without_generation(self):
         w = self.work
         before = self.files()

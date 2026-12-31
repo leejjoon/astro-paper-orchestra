@@ -2,22 +2,12 @@
 
 import hashlib
 import re
-from datetime import date
 
 import bibtexparser
 from bibtexparser.bibdatabase import BibDatabase
 
-from .literature_inputs import identifier
-
-MONTHS = {
-    spelling: index
-    for index, name in enumerate((
-        "january", "february", "march", "april", "may", "june",
-        "july", "august", "september", "october", "november", "december",
-    ), 1)
-    for spelling in (name, name[:3], str(index), f"{index:02d}")
-}
-MONTHS["sept"] = 9
+from citations.publication import author_year, publication_issue, resolve_publication
+from citations.records import compatible_ids, identifier
 
 
 def _saved_catalog_publication(old):
@@ -31,70 +21,16 @@ def _saved_catalog_publication(old):
     return {"year": "" if entry.get("year") else old["year"], "date": old.get("date", "")}
 
 
-def _resolve_publication(paper):
-    """Rebuild effective fields from the current BibTeX and retained catalog observation."""
-    entry = paper.get("entry") or {}
-    catalog = paper.get("catalog_publication", {})
-    explicit = entry.get("date", "")
-    year = entry.get("year") or explicit[:4]
-    fallback = catalog.get("date", "")
-    # Catalogs may report online publication before the printed issue.
-    # Only borrow a month for the same year when the author supplied none.
-    if not year:
-        year = catalog.get("year") or fallback[:4]
-        if "month" not in entry:
-            explicit = fallback
-    elif "month" not in entry and (not explicit or explicit == year) and fallback.startswith(year + "-"):
-        explicit = fallback
-    paper["year"] = year
-    paper["date"] = explicit
-
-
-def publication_issue(paper, cutoff):
-    """Check the supplied date components without rewriting the author's BibTeX."""
-    year = paper["year"]
-    explicit = paper.get("date", "")
-    entry = paper.get("entry") or {}
-    month = None
-    if "month" in entry:
-        token = entry["month"].strip().casefold()
-        month = MONTHS.get(token.removesuffix(".") if token[:1].isalpha() else token)
-        if month is None:
-            return "invalid publication month"
-    if explicit:
-        match = re.fullmatch(r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?", explicit)
-        if not match:
-            return "invalid publication date"
-        explicit_year, explicit_month, day = match.groups()
-        try:
-            parsed = date(int(explicit_year), int(explicit_month or 1), int(day or 1))
-        except ValueError:
-            return "invalid publication date"
-        if explicit_year != year or (explicit_month and month and month != parsed.month):
-            return "conflicting publication dates"
-        if explicit_month:
-            month = parsed.month
-    if not year:
-        return "missing publication date"
-    if not re.fullmatch(r"[0-9]{4}", year) or year == "0000":
-        return "invalid publication year"
-    if year == cutoff[:4] and month is None:
-        return "unknown publication month in cutoff year"
-    if year > cutoff[:4] or (month and f"{year}-{month:02d}" >= cutoff):
-        return "cutoff conflict"
-    return None
-
-
 def catalog_paper(item):
     external = item.get("externalIds") or {}
     ids = {
-        identifier(str(v))
-        for v in (
-            item.get("doi"),
-            item.get("bibcode"),
-            item.get("arxiv"),
-            external.get("DOI"),
-            external.get("ArXiv"),
+        identifier(str(v), scheme)
+        for scheme, v in (
+            ("doi", item.get("doi")),
+            ("ads", item.get("bibcode")),
+            ("arxiv", item.get("arxiv")),
+            ("doi", external.get("DOI")),
+            ("arxiv", external.get("ArXiv")),
         )
     }
     if item.get("paperId"):
@@ -113,15 +49,6 @@ def catalog_paper(item):
 
 def title_id(paper):
     return re.sub(r"[\W_]+", "", paper["title"].casefold())
-
-
-def compatible_ids(a, b):
-    for prefix in ("doi:", "ads:", "arxiv:", "s2:"):
-        left = {i for i in a if i.startswith(prefix)}
-        right = {i for i in b if i.startswith(prefix)}
-        if left and right and left.isdisjoint(right):
-            return False
-    return True
 
 
 def unique_add(items, value):
@@ -259,7 +186,7 @@ class Library:
         # Without a shared strong ID, allow one title or year correction on
         # an otherwise stable record. Do not restore an ID the author removed.
         title_changed = title_id(old) != title_id(paper)
-        old_year = old["entry"].get("year") or old["entry"].get("date", "")[:4]
+        old_year = author_year(old["entry"])
         year_changed = old_year != paper["year"]
         if not old_year and paper["year"] == old["year"]:
             # The author supplied the year already established by the catalog.
@@ -290,13 +217,18 @@ class Library:
         requested = paper.get("key")
         if requested and source["origin"] == "author" and paper.get("entry"):
             matches, direct = self._author_matches(paper, matches, direct)
-        if len(matches) > 1 or any(
+        if len(matches) > 1 or not compatible_ids(ids) or any(
             not compatible_ids(ids, self.papers[k]["ids"])
             or (
                 not direct
                 and paper["year"]
                 and self.papers[k]["year"]
                 and paper["year"] != self.papers[k]["year"]
+            )
+            or (
+                not direct
+                and source["origin"] == "search"
+                and publication_issue(self.papers[k], self.cutoff) == "conflicting publication dates"
             )
             for k in matches
         ):
@@ -359,7 +291,7 @@ class Library:
             if not current.get(name) and paper.get(name):
                 current[name] = paper[name]
         # The next catalog result can match by title and year in this same run.
-        _resolve_publication(current)
+        resolve_publication(current)
         return key
 
     def select(self, enrich=None):
@@ -392,7 +324,7 @@ class Library:
             p["notes"] = list(dict.fromkeys(notes))
             if not p["author"] and (self.mode == "library-only" or not p["sources"]):
                 p["issues"].append("outside current author library")
-            _resolve_publication(p)
+            resolve_publication(p)
             if issue := publication_issue(p, self.cutoff):
                 p["issues"].append(issue)
             excluded = explicit == "excluded" or (

@@ -620,6 +620,33 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkspaceError, "No shared identifier"):
             research(self.work, review=True)
 
+    def test_conflicting_author_dates_cannot_bind_a_title_only_match(self):
+        bib = self.raw / "must_cite.bib"
+        bib.write_text(bib.read_text().replace("year = {2020}", "year = {2020}, date = {2021-03}"))
+        pages = read_json(CATALOG)
+        pages["search"]["instrumental drift"].append(
+            {"title": "The calibration method", "year": 2020, "doi": "10.0000/wrong"}
+        )
+        frozen = Path(self.work.root) / "catalog.json"
+        frozen.write_text(json.dumps(pages))
+        research(self.work, frozen=frozen)
+        for review in (False, True):
+            if review:
+                research(self.work, review=True)
+            paper = read_json(self.path)["papers"]["Calibration"]
+            self.assertIn("conflicting publication dates", paper["issues"])
+            self.assertEqual(paper["ids"], [])
+            self.assertNotIn("Calibration", selection(self.work))
+
+    def test_duplicate_author_key_does_not_overwrite_previous_review(self):
+        self.discover()
+        saved = self.path.read_bytes()
+        with (self.raw / "must_cite.bib").open("a") as bib:
+            bib.write("@article{Control,title={Other paper},year=2018}\n")
+        with self.assertRaisesRegex(WorkspaceError, "Duplicate BibTeX key Control"):
+            research(self.work, review=True)
+        self.assertEqual(saved, self.path.read_bytes())
+
     def test_catalog_dates_survive_offline_review_without_overriding_bibtex(self):
         config = self.work.config
         config["research_cutoff"] = "2026-12"
@@ -657,6 +684,10 @@ class ResearchTests(unittest.TestCase):
                     {"Print", "March", "YearOnly", "NoYear", "AuthorDate"},
                 )
                 self.assertEqual(papers["YearOnly"]["date"], "2026-03")
+                self.assertEqual(papers["March"]["publication_sources"]["month"], "entry.month")
+                self.assertEqual(papers["AuthorDate"]["publication_sources"]["year"], "entry.date")
+                self.assertEqual(papers["YearOnly"]["publication_sources"]["month"], "catalog.date")
+                self.assertEqual(papers["NoYear"]["publication_sources"]["year"], "catalog.year")
                 self.assertEqual(papers["NoYear"]["year"], "2026")
                 self.assertIn("cutoff conflict", papers["Boundary"]["issues"])
                 self.assertIn("conflicting publication dates", papers["Inconsistent"]["issues"])

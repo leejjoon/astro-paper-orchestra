@@ -1,14 +1,18 @@
 """Resolve BibTeX entries to publisher, ADS and Papertrail identifiers."""
 
 import hashlib
-import re
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
+
+from .records import compatible_ids, doi_value, parse_bibtex
 
 
 @dataclass(frozen=True)
 class PaperIdentity:
-    bibcode: str | None
+    bibcode: str | None = field(compare=False)
     entry_hash: str | None
+    identifiers: tuple[str, ...]
+    binding: str
 
 
 def doi_id(doi: str) -> str:
@@ -21,37 +25,47 @@ def corpus_doc_id(bibcode: str | None) -> str | None:
     return bibcode.replace("&", "+") if bibcode else None
 
 
-def _entries(bib_text: str):
-    for entry in re.split(r"\n(?=[ \t]*@)", bib_text):
-        match = re.match(r"\s*@\w+\{([^,]+),", entry)
-        if not match:
-            continue
-        key = match.group(1).strip()
-        ads = re.search(r'adsurl\s*=\s*[{"][^}"]*/abs/([^}"/]+)', entry, re.I)
-        field = re.search(r'\bdoi\s*=\s*[{"]([^}"]+)', entry, re.I)
-        doi_match = re.search(r"10\.\d+/.+?(?=\s*,|\s|10\.\d{4,9}/|$)", field.group(1)) if field else None
-        doi = doi_match.group() if doi_match else None
-        bibcode = ads.group(1).replace("%26", "&") if ads else doi_id(doi) if doi else None
-        yield key, {"key": key, "bibcode": bibcode, "doi": doi}, entry.strip()
+def _location(entry):
+    # Keep the original DOI spelling and historical ADS URL precedence.
+    # A standalone bibcode must not move a DOI-backed paper to a new cache.
+    ids = dict(ref.split(":", 1) for ref in entry.ids)
+    raw = entry.fields.get("doi", "")
+    doi = doi_value(raw)
+    # Legacy readers recognized /abs/ paths but fell back to the DOI for
+    # fragment links (/#abs/). Both forms now participate in ID checks.
+    if doi and "/abs/" not in entry.fields.get("adsurl", "").lower():
+        return doi_id(doi_value(raw, corpus=True)), doi
+    return ids.get("ads"), doi
 
 
 def bib_entry_texts(bib_text: str) -> dict[str, str]:
-    """Exact entry text for imports, using the same boundaries as the identity check."""
-    return {key: text for key, _, text in _entries(bib_text)}
+    return {key: record.text for key, record in parse_bibtex(bib_text, strict=False).items()}
+
+
+def _located_entries(bib_text):
+    """A lossy legacy path must not supply evidence to two different works."""
+    locations = {}
+    owners = {}
+    for key, entry in parse_bibtex(bib_text, strict=False).items():
+        bibcode, doi = _location(entry)
+        doc = corpus_doc_id(bibcode)
+        if doc:
+            owners.setdefault(doc, set()).update(entry.ids)
+        locations[key] = (entry, bibcode, doi)
+    ambiguous = {doc for doc, ids in owners.items() if not compatible_ids(ids)}
+    return {key: row for key, row in locations.items() if corpus_doc_id(row[1]) not in ambiguous}
 
 
 def bib_identities(bib_text: str) -> dict[str, PaperIdentity]:
-    """Bind unique keys to an ADS/DOI identifier or to the individual entry."""
+    """Compare all canonical IDs, preserving exact-entry checks without a corpus ID."""
     identities = {}
-    duplicates = set()
-    for key, record, entry in _entries(bib_text):
-        if key in identities:
-            duplicates.add(key)
-        bibcode = record["bibcode"]
-        digest = None if bibcode else hashlib.sha256(entry.encode()).hexdigest()
-        identities[key] = PaperIdentity(bibcode, digest)
-    for key in duplicates:
-        del identities[key]
+    for key, (entry, bibcode, _) in _located_entries(bib_text).items():
+        digest = None if bibcode else hashlib.sha256(entry.text.encode()).hexdigest()
+        # A custom string can change the work even if the raw entry stays
+        # identical. Keep the old entry_hash for matching historical reports.
+        metadata = entry.ids if bibcode else entry.fields
+        binding = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
+        identities[key] = PaperIdentity(bibcode, digest, entry.ids, binding)
     return identities
 
 
@@ -61,9 +75,13 @@ def changed_references(keys, actual, approved):
 
 
 def bib_bibcodes(bib_text: str) -> dict[str, str | None]:
-    return {key: record["bibcode"] for key, record, _ in _entries(bib_text)}
+    return {key: identity.bibcode for key, identity in bib_identities(bib_text).items()}
 
 
 def bib_papers(keys, bib_text: str) -> list[dict]:
-    entries = {key: record for key, record, _ in _entries(bib_text)}
-    return [entries.get(k, {"key": k, "bibcode": None, "doi": None}) for k in sorted(keys)]
+    entries = _located_entries(bib_text)
+    papers = []
+    for key in sorted(keys):
+        _, bibcode, doi = entries.get(key, (None, None, None))
+        papers.append({"key": key, "bibcode": bibcode, "doi": doi})
+    return papers

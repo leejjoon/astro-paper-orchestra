@@ -149,6 +149,8 @@ class _VerdictCache:
         entry = self.entries.get(key)
         if not entry:
             return None
+        if "paper_binding" in entry and entry["paper_binding"] != claim.get("paper_binding"):
+            return None
         if mode == "full" and entry.get("read") not in ("full", "routed→full"):
             return None
         identity = (claim.get("line"), claim.get("cite"), claim["key"])
@@ -161,7 +163,9 @@ class _VerdictCache:
         return None
 
     def store(self, claim, verdict):
-        self.entries[self._key(claim)] = {**verdict, "distinct_occurrences": True}
+        self.entries[self._key(claim)] = {
+            **verdict, "distinct_occurrences": True, "paper_binding": claim.get("paper_binding"),
+        }
 
     def save(self):
         with self.path.open("w") as f:
@@ -260,6 +264,8 @@ class CitationChecker:
             bib = claim.get("bibcode") or (identity.bibcode if identity else None)
             doc_id = corpus_doc_id(bib)
             claim = {**claim, "bibcode": bib, "doc_id": doc_id}
+            if identity:
+                claim["paper_binding"] = identity.binding
             if identity and identity.entry_hash:
                 claim["entry_hash"] = identity.entry_hash
             if not doc_id or not self.corpus.has(doc_id):

@@ -320,6 +320,47 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertEqual(citecheck.bib_bibcodes(bib)["A"], DOC)
         self.assertEqual(paper_notes.library_docs(["A"], bib)["A"], DOC)
 
+    def test_preserve_evidence_across_doi_wrappers_but_not_changed_ids(self):
+        from citations import CitationChecker, Corpus
+
+        draft, report = self.review_inputs(TEX, bib=BIB)
+        # Saved reports and verdict caches from before paper_binding remain readable.
+        for path in (report, self.cache):
+            saved = json.loads(path.read_text())
+            rows = saved["rows"] if path == report else saved.values()
+            for row in rows:
+                row.pop("paper_binding")
+            path.write_text(json.dumps(saved))
+        original = report.read_bytes()
+        refs = draft.with_name("references.bib")
+        alias = '@string{work = "https://doi.org/10.1234/atlas"}\n@article{A, doi=work}'
+        refs.write_text(alias)
+        data, _ = self.review_output()
+        self.assertEqual(data["counts"]["supported"], 1)
+        with Corpus(self.root) as corpus:
+            checker = CitationChecker(corpus, model, "test", self.cache)
+            self.assertTrue(checker.check(TEX, alias).rows[0]["cached"])
+            checker.check(TEX, alias, fresh=True)
+            # Same legacy corpus path, different additional identifier.
+            revised = alias.replace("doi=work", "doi=work, eprint={2507.06357}")
+            self.assertEqual(checker.check(TEX, revised).stats.calls["full"], 1)
+        self.assertEqual(report.read_bytes(), original)
+        # A new report includes the additional guard even without a reading list.
+        with Corpus(self.root) as corpus:
+            checker = CitationChecker(corpus, model, "test", self.cache)
+            checker.check(TEX, alias).write_report(report.with_suffix(".md"), tex_path=draft)
+        refs.write_text(revised)
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
+
+    def test_author_checked_macro_cannot_be_rebound(self):
+        notes = {"B": "Checked the printed atlas."}
+        bib = '@string{booktitle="Atlas"}\n@book{B,title=booktitle,year=2018}'
+        draft, _ = self.review_inputs(r"Atlas \citep{B}.", bib=bib, author_checked=notes)
+        (self.work / "citecheck_author_checked.json").write_text(json.dumps(notes))
+        self.assertEqual(self.review_output()[0]["counts"]["author_checked"], 1)
+        draft.with_name("references.bib").write_text(bib.replace("Atlas", "Another book"))
+        self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 1)
+
     def test_missing_full_text_cannot_validate_a_proposed_fix(self):
         row = self.check_draft()[0]
         row["verdict"] = "not_supported"
