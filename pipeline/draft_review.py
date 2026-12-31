@@ -1,14 +1,19 @@
 """Assemble an offline review of the current draft without accepting or editing claims."""
 
 import json
+import re
 from collections import Counter, defaultdict
+from decimal import InvalidOperation
 from pathlib import Path
 
 from citations.bibliography import bib_identities, changed_references, corpus_doc_id
 from citations.corpus import PROMPT_VERSION
-from citations.evidence import GOOD
+from citations.evidence import GOOD, MIN_QUOTE_WORDS
 from citations.manuscript import cite_occurrences, is_claim
 from citations.report import ORDER
+from utils.factcheck import observations
+from utils.latex import CITATION
+from utils.physical import ABSENT_VALUE, SourceIndex
 
 from . import drafting, verification
 from .workspace import WorkspaceError, require
@@ -102,14 +107,13 @@ def _library(work, path, occurrences, gaps):
 
 
 def _saved_rows(path, gaps):
-    rows = defaultdict(list)
     if not path.is_file():
         gaps.append("No citation report is available for this draft.")
-        return rows
+        return []
     report = _read(path)
     if report.get("prompt_version") != PROMPT_VERSION:
         gaps.append("The citation prompt changed. Old verdicts are excluded.")
-        return rows
+        return []
     if not isinstance(report.get("rows"), list):
         raise WorkspaceError(f"Missing citation rows in {path}.")
     for row in report["rows"]:
@@ -123,8 +127,7 @@ def _saved_rows(path, gaps):
             or not all(isinstance(n, str) for n in row.get("numbers_not_in_paper", []))
         ):
             raise WorkspaceError(f"Malformed citation row in {path}.")
-        rows[row["claim_id"]].append(row)
-    return rows
+    return report["rows"]
 
 
 def _apply_verdict(result, item, rows, author_notes):
@@ -158,11 +161,11 @@ def _apply_verdict(result, item, rows, author_notes):
     )
 
 
-def _citations(work, occurrences, report_path, allowed, identities, changed, gaps):
-    if not occurrences:
-        return []
-    saved = _saved_rows(report_path, gaps)
-    author_notes = verification._author_checked(work)
+def match_citations(occurrences, saved_rows, identities, gaps, *, allowed=None, changed=(), author_notes=None):
+    """Bind saved verdicts to the current manuscript and bibliography, including during replays."""
+    saved = defaultdict(list)
+    for row in saved_rows:
+        saved[row["claim_id"]].append(row)
     results = []
     for item in occurrences:
         key = item["key"]
@@ -194,7 +197,8 @@ def _citations(work, occurrences, report_path, allowed, identities, changed, gap
         elif not rows and saved:
             result["explanation"] = "This citation has no matching verdict in the saved report."
         else:
-            _apply_verdict(result, item, rows, author_notes)
+            _apply_verdict(result, item, rows, author_notes or {})
+        result["status"] = _status(result)
         results.append(result)
     return results
 
@@ -209,11 +213,96 @@ def _status(row):
     return "review" if row["numbers_not_in_paper"] else "supported"
 
 
+def _cited_statement(line, row, allowed):
+    """Require one complete statement with a single trailing citation."""
+    if allowed is not None and row["key"] not in allowed:
+        return None
+    if row["verdict"] != "supported" or row.get("read") != "full":
+        return None
+    line = " ".join(line.split())
+    citations = list(CITATION.finditer(line))
+    if len(citations) != 1:
+        return None
+    cite, = citations
+    if (
+        cite[1].lower() not in ("citep", "cite", "parencite")
+        or cite[2]
+        or cite[3].strip() != row["key"]
+        or line[cite.end():] != "."
+    ):
+        return None
+    prefix = line[:cite.start()]
+    if row["sentence"] != prefix + "⟦" + cite[0] + "⟧.":
+        return None
+    statement = prefix.strip()
+    if re.search(r"\b(?:I|we|our|ours|us|my|this (?:study|work|paper))\b", statement, re.IGNORECASE):
+        return None
+    return statement
+
+
+def _quoted_statement(statement, evidence):
+    # Preserve case, polarity, units, qualifiers and sample assignments. A
+    # shared number or a matching fragment of a longer claim is insufficient.
+    if len(statement.split()) < MIN_QUOTE_WORDS:
+        return None
+    for item in evidence:
+        quote = " ".join(item["quote"].split())
+        if quote in (statement, statement + ".") or quote.startswith(statement + ". "):
+            return item["node_id"]
+    return None
+
+
+def _matching_nodes(statement, number, evidence):
+    """Find review leads in paraphrases without inferring ownership or sample."""
+    try:
+        candidates = [
+            obs for obs in observations({"draft": statement})
+            if ("-" if obs.negative else "") + obs.literal == number
+        ]
+        if len(candidates) != 1 or not candidates[0].unit:
+            return []
+        nodes = []
+        for item in evidence:
+            index = SourceIndex(obs for obs in observations({"quote": item["quote"]}) if obs.unit)
+            if not index.conflict(candidates[0]) and item["node_id"] not in nodes:
+                nodes.append(item["node_id"])
+        return nodes
+    except InvalidOperation:
+        # An unrepresentable exponent in a quotation cannot supply a lead.
+        return []
+
+
+def review_measurements(text, numbers, citations, *, allowed=None):
+    """Keep every numerical finding visible, separating exact literature matches."""
+    by_line = defaultdict(list)
+    for row in citations:
+        by_line[row["line"]].append(row)
+    lines = text.split("\n")
+    warnings, literature = [], []
+    for item in numbers:
+        rows = by_line[item["line"]]
+        finding = {**item, "citation_keys": [row["key"] for row in rows]}
+        finding["review"] = finding.pop("issue")
+        if finding["review"] == ABSENT_VALUE and len(rows) == 1 and 1 <= item["line"] <= len(lines):
+            row = rows[0]
+            statement = _cited_statement(lines[item["line"] - 1], row, allowed)
+            if statement:
+                evidence = [q for q in row["evidence"] if isinstance(q.get("quote"), str)]
+                if row["status"] == "supported" and (node := _quoted_statement(statement, evidence)):
+                    literature.append({**finding, "claim_id": row["claim_id"], "node_id": node})
+                    continue
+                if nodes := _matching_nodes(statement, finding["number"], evidence):
+                    finding.update(claim_id=row["claim_id"], matching_nodes=nodes)
+        warnings.append(finding)
+    return warnings, literature
+
+
 def _summary(counts):
     return " · ".join(
         f"{label} ({counts[key]})"
         for key, label in (
             ("measurements", "Numerical warnings"),
+            ("literature_measurements", "Quoted literature values"),
             ("review", "Citations to review"),
             ("incomplete", "Incomplete citations"),
             ("gaps", "Evidence gaps"),
@@ -257,7 +346,7 @@ def markdown(data):
     lines += ["", "## Measurements", "", "Compared against", ""]
     lines.extend("- " + source for source in data["sources"])
     if not data["measurements"]:
-        lines += ["", "No numerical discrepancies found."]
+        lines += ["", "No unresolved numerical warnings."]
     for row in data["measurements"]:
         keys = ", ".join(row["citation_keys"])
         route = f"confirm ownership · {keys}" if keys else "check author records or add a source"
@@ -267,7 +356,23 @@ def markdown(data):
             "",
             row["review"],
         ]
+        if row.get("matching_nodes"):
+            nodes = ", ".join(map(str, row["matching_nodes"]))
+            lines += ["", f"Matching quantity in {keys} · {nodes}. Check the sample and attribution."]
         literal(row["context"])
+
+    if data["literature_measurements"]:
+        lines += [
+            "", "### Quoted literature values", "",
+            (
+                "These values are absent from the author materials. The cited sentence matches "
+                "a verified quotation in the saved full read. Check attribution and wording before reuse."
+            ),
+            "",
+        ]
+        for row in data["literature_measurements"]:
+            lines.append(f"- Line {row['line']} · {row['number']} · {row['citation_keys'][0]} · {row['node_id']}")
+            literal(row["context"])
 
     lines += ["", "## Literature claims"]
     if data["cite_report"]:
@@ -330,15 +435,11 @@ def review(work, *, tex=None, sources=None, cite_report=None):
     allowed, identities, changed = _library(work, path, occurrences, gaps)
     opening = _opening(work, path, allowed, changed, gaps)
     claims = list(filter(is_claim, occurrences))
-    citations = _citations(work, claims, report_path, allowed, identities, changed, gaps)
-    by_line = defaultdict(list)
-    for row in citations:
-        row["status"] = _status(row)
-        by_line[row["line"]].append(row["key"])
-    for item in numbers:
-        item["citation_keys"] = by_line[item["line"]]
-        # The standalone check advises running citecheck. Show its actual findings here.
-        item["review"] = item.pop("issue")
+    citations = match_citations(
+        claims, _saved_rows(report_path, gaps) if claims else [], identities, gaps,
+        allowed=allowed, changed=changed, author_notes=verification._author_checked(work) if claims else {},
+    )
+    numbers, literature = review_measurements(text, numbers, citations, allowed=allowed)
     counts = Counter(row["status"] for row in citations)
     data = {
         "draft": draft,
@@ -346,12 +447,14 @@ def review(work, *, tex=None, sources=None, cite_report=None):
         "sources": list(materials),
         "counts": {
             "measurements": len(numbers),
+            "literature_measurements": len(literature),
             "artifacts": len(artifacts),
             "gaps": len(gaps),
             **{k: counts[k] for k in ("review", "incomplete", "author_checked", "supported")},
         },
         "gaps": gaps,
         "measurements": numbers,
+        "literature_measurements": literature,
         "citations": citations,
         "opening": opening,
         "artifacts": artifacts,

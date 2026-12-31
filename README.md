@@ -202,6 +202,13 @@ reviews go into the workspace history. Run it again after edits.
 
 - **Measurements** lists discrepancies against the author materials. Check
   the source of each value, particularly on lines that also cite a paper.
+  A matching quantity in a verified passage gives you a place to check
+  the sample and attribution. The warning stays visible for paraphrases.
+- **Quoted literature values** lists otherwise missing numbers when a single
+  cited sentence matches a verified quote from a saved full read. Review the
+  wording, attribution and sample before reuse. These entries have their own
+  JSON list and count, `literature_measurements`, with links to the claim
+  and evidence node. Standalone `factcheck` still reports the missing values.
 - **Literature claims** pairs each citation with its sentence, reading-list
   policy and author note when available. Inspect the verdict, explanation
   and verified quotations. Author confirmations appear separately.

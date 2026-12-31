@@ -138,6 +138,43 @@ class OfflineWorkflow(unittest.TestCase):
         draft.with_name("references.bib").write_text(BIB.replace("/atlas", "/new"))
         self.assertEqual(self.review_output()[0]["counts"]["incomplete"], 2)
 
+    def test_review_separates_exact_quoted_values_and_falls_back_after_edits(self):
+        sentence = "The survey measured a depth of 134 ppm in the inner ring"
+        quote = sentence + ". Additional exposures were omitted."
+        with sqlite3.connect(self.root / "data/kb.sqlite") as db:
+            db.execute("UPDATE nodes SET text=?", (quote,))
+        with patch(f"{__name__}.QUOTE", quote):
+            draft, report = self.review_inputs(sentence + r" \citep{A}.", mode="full")
+        original = report.read_bytes()
+        data, md = self.review_output()
+        self.assertEqual(data["counts"]["measurements"], 0)
+        self.assertEqual(data["counts"]["literature_measurements"], 1)
+        value, = data["literature_measurements"]
+        self.assertEqual((value["number"], value["citation_keys"], value["node_id"]), ("134", ["A"], "n"))
+        self.assertEqual(value["claim_id"], data["citations"][0]["claim_id"])
+        self.assertIn("Quoted literature values", md)
+        self.assertIn("134 · A · n", md)
+        self.assertIn("134", self.cli("factcheck"))
+        self.assertEqual(report.read_bytes(), original)
+
+        draft.write_text(draft.read_text().replace("inner", "outer"))
+        data, _ = self.review_output()
+        self.assertEqual(data["measurements"][0]["number"], "134")
+        self.assertFalse(data["literature_measurements"])
+        self.assertEqual(data["counts"]["incomplete"], 1)
+
+    def test_review_points_to_a_paraphrased_value_but_keeps_the_warning(self):
+        quote = "The depth measured through the smaller mask was 134 ppm."
+        with sqlite3.connect(self.root / "data/kb.sqlite") as db:
+            db.execute("UPDATE nodes SET text=?", (quote,))
+        with patch(f"{__name__}.QUOTE", quote):
+            self.review_inputs(r"The small aperture gave a depth of 134 ppm \citep{A}.", mode="full")
+        data, md = self.review_output()
+        warning, = data["measurements"]
+        self.assertEqual(warning["matching_nodes"], ["n"])
+        self.assertFalse(data["literature_measurements"])
+        self.assertIn("Matching quantity in A · n", md)
+
     def test_review_separates_paper_hints_and_missing_quotes(self):
         _, report = self.review_inputs(r"The atlas has 42 spectra \citep{A}.")
         data, md = self.review_output()
