@@ -53,6 +53,16 @@ class LiteratureMeasurements(unittest.TestCase):
             with self.subTest(edits=edits):
                 self.assertEqual(self.review(**edits), (["134"], []))
 
+    def test_abbreviation_cannot_detach_a_qualifier(self):
+        claim = "The survey measured an extinction of 134 mag"
+        paper = claim + ". in the inner ring of simulated galaxies."
+        for quote in (claim, claim + ".", paper):
+            with self.subTest(quote=quote):
+                evidence = {"quote": quote, "quote_ok": True, "node_id": "results"}
+                annotate_verbatim(evidence, paper)
+                self.assertNotIn("verbatim_sentence", evidence)
+                self.assertEqual(self.review(claim + r" \citep{Atlas}.", evidence=[evidence]), (["134"], []))
+
     def test_ownership_and_context_remain_warnings(self):
         for text in (
             TEXT.replace("Atlas", "Atlas,Other"), TEXT.replace("{Atlas}", "[see][]{Atlas}"),

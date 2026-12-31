@@ -157,9 +157,15 @@ def annotate_verbatim(evidence: dict, node_text: str | None) -> None:
     if not quote.endswith((".", "!", "?")):
         quote += "."
     spans = sentence_spans(text)
-    ends = {end for _, end in spans}
+    # Keep the general citation splitter permissive. For numerical review,
+    # "134 mag. in simulations" must not end a claim at the abbreviation,
+    # even when the saved quote includes the rest of the node.
+    ends = {
+        end for _, end in spans
+        if end == len(text) or (text[end] == " " and text[end + 1:end + 2].isupper())
+    }
     for start, end in spans:
-        if start == end:
+        if start == end or end not in ends or (start and start not in ends):
             continue
         if text[start] == " ":
             start += 1
