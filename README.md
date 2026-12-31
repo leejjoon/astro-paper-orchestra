@@ -132,6 +132,7 @@ python run_steps.py review-literature --workdir work/paper1  # offline selection
 python run_steps.py literature --workdir work/paper1   # write Intro + Related Work
 python run_steps.py plotting   --workdir work/paper1   # optional: generated figures
 python run_steps.py write      --workdir work/paper1   # -> latex_writeup/raw_draft_paper.tex/.pdf
+python run_steps.py review-figures --workdir work/paper1  # offline figure and panel checks
 python run_steps.py refine     --workdir work/paper1 --rounds 1   # -> refine/round_N/ (built with the input's own .bib, classes, figures)
 #   refine rewrites with reflection_model and reviews with review_model (config.json or --review-model);
 #   set review_model to another model family so the reviewer is not checking its own work
@@ -141,6 +142,14 @@ Each model step writes `<workdir>/logs/<time>_<step>.status.json` with its probl
 produced nothing (for example a review that got an HTTP error) is an error: the step exits with code 3
 and prints the errors, even though its output files exist. A fallback (a failed paper lookup) is a warning.
 Tests: `python -m unittest tests.test_fail_loudly` (no network).
+#### Reviewing author figures
+
+Register an existing plot with `add-figure`. Optional `--data`, `--script`,
+`--values` and `--provenance` record the inputs and origin of that revision.
+Run `review-figures` before or after writing to inspect `figure-review.md`
+and `figure-review.json`. The [worked velocity example](design/examples/velocity/figures/README.md)
+shows how to check a panel against exact values and review a replacement.
+
 #### Reviewing materials and outlines without model calls
 
 After `init`, register any author figures and run `materials`. Read `materials.md` for

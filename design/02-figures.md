@@ -1,7 +1,10 @@
 # Design #2: figures the writer and reviewer can ask for, made from real data
 
-Status: draft for review, 2026-12-12; Stage 1 revised 2026-12-13 to a push model so it
-also works hosted. No code yet. The decisions are at the end.
+The [offline author plot example](examples/velocity/figures/README.md) implements
+local registration, source snapshots, replacement history and manuscript checks
+through `add-figure` and `review-figures`. The hosted push protocol, figure
+requests and automatic synchronization of refinement rounds below remain proposals.
+The original design and its baseline follow.
 
 ## The problem
 

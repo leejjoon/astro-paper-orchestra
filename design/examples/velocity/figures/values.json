@@ -1,0 +1,29 @@
+{
+  "a": {
+    "unit": "m/s",
+    "convention": "standard error",
+    "points": [
+      {
+        "sample": "Target",
+        "value": "+7.30",
+        "uncertainty": "0.20"
+      },
+      {
+        "sample": "Comparison",
+        "value": "+7.50",
+        "uncertainty": "0.20"
+      }
+    ]
+  },
+  "b": {
+    "unit": "m/s",
+    "convention": "standard error",
+    "points": [
+      {
+        "sample": "Target",
+        "value": "-0.20",
+        "uncertainty": "0.28"
+      }
+    ]
+  }
+}

@@ -3,8 +3,9 @@
 This synthetic, two-night study connects the [author's log](raw_materials/experimental_log.md),
 [saved inventory](materials.md) and [reviewed outline](outline.json) to the
 [frozen discovery catalog](../literature/catalog.json). All stars, observations and
-papers are fictional. The figure entry supplies a filename and caption for placement
-review only. There is no image to inspect or build into a paper.
+papers are fictional. The template supplies the caption for outline placement.
+The [author figure example](figures/README.md) generates the [two-panel plot](figures/velocity.pdf)
+from the same log and checks a short LaTeX draft against the plotted values.
 
 ## Scientific review
 

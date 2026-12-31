@@ -10,6 +10,7 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
 
     init        create the work directory from raw materials and a LaTeX template
     add-figure  register your own figure file + caption for the writer to use
+    review-figures  check plot revisions, captions, references and panel values offline
     materials   review source passages, values, figures and required references offline
     outline     -> outline.json                          (edit before research)
     review-outline  check an existing outline against current sources offline
@@ -66,7 +67,15 @@ Models are stored in <workdir>/config.json (set them at `init`, edit the file, o
 import argparse
 import sys
 
-from . import draft_review, drafting, figures, refinement, review, verification
+from . import (
+    draft_review,
+    drafting,
+    figure_review,
+    figures,
+    refinement,
+    review,
+    verification,
+)
 from .figures import load_figures_info
 from .runner import run_step
 from .workspace import (
@@ -178,11 +187,18 @@ def parser():
     sp.add_argument("--file", required=True)
     sp.add_argument("--caption", required=True)
     sp.add_argument("--name", help="File name inside figures/ (default: original name).")
+    sp.add_argument("--data", help="Archive the source data used to make the plot.")
+    sp.add_argument("--script", help="Archive the plotting script without running it.")
+    sp.add_argument("--values", help="Panel values JSON for offline numerical review.")
+    sp.add_argument("--provenance", help="Origin or reduction note for the reviewer.")
     sp.add_argument(
         "--verification",
         help="Values read from the figure (zoom ranges, ...) for factcheck "
         "only; the writer never sees this field.",
     )
+
+    sp = add("review-figures", figure_review.review, "Review registered figures offline.", model=False)
+    sp.add_argument("--tex", help="Check this draft instead of the latest workspace draft.")
 
     sp = add("remove-figure", figures.remove_figure, "Unregister a figure.", model=False)
     sp.add_argument("--name", required=True)

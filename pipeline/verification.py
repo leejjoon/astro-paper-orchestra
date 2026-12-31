@@ -27,6 +27,9 @@ def numerical_review(work, tex, sources):
         figure_pdf_text,
     )
 
+    from .figure_sources import panel_text
+    from .figures import review_inputs
+
     work.load_config()
     tex_path = osp.abspath(tex) if tex else work.latest_draft()
     require(tex_path, "Nothing to check yet; run `write` first or pass --tex.")
@@ -36,8 +39,16 @@ def numerical_review(work, tex, sources):
         require(path, "Source file not found.")
         with open(path, encoding="utf-8", errors="replace") as f:
             sources[path] = f.read()
-    sources["figure captions and verification notes (figures/info.json)"] = figure_captions(work.figures_info)
-    sources["text inside the figure PDFs"] = figure_pdf_text(work.figures)
+    draft_figures = Path(tex_path).parent / "figures"
+    folder = draft_figures if draft_figures.is_dir() else Path(work.figures)
+    sources["figure captions and verification notes (figures/info.json)"] = figure_captions(folder / "info.json")
+    sources["text inside the figure PDFs"] = figure_pdf_text(str(folder))
+    for entry, panels, warnings in review_inputs(work, draft_figures, values_only=True):
+        name = entry["name"]
+        for warning in warnings:
+            print(f"Skipping figure values for {name}. {warning}")
+        for label, panel in panels.items():
+            sources[f"Plotted values for {name} ({label})"] = panel_text(panel)
     with open(tex_path, encoding="utf-8") as f:
         tex = f.read()
     findings = check(tex, sources, detailed=True)
