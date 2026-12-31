@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from methods.claims import claim_rows
-from methods.evidence import evidence_index
+from methods.evidence import evidence_index, measurement_context
 from methods.materials import inventory, render_inventory
 from methods.outline import astronomy_template, review_warnings
 from methods.outline_review import reviewable_sections
@@ -110,6 +110,7 @@ def _claim_report(plan, records, warnings):
                     literal(
                         f"{item['quantity']}  |  {item['method']}  |  {item['value']} {item['unit']}"
                     )
+                    literal(measurement_context(item))
                 else:
                     literal(item["text"])
     return "\n".join(lines) + "\n"

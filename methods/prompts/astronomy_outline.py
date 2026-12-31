@@ -81,6 +81,9 @@ CLAIM_INSTRUCTIONS = """
 - source: give the precise IDs supporting that bullet. Use p- for a passage, m- for
   each indexed measurement, and f- for a figure cited by filename. Copy IDs exactly.
   Preserve measurement spelling and write 'value unit for method' or 'method: value unit'.
+  For rows with sample, uncertainty, convention and status, immediately append
+  'Sample <sample>. Uncertainty <uncertainty> <unit> (<convention>). Status <status>.'
+  Replace the placeholders with the exact supplied fields.
 - derived: cite the inputs and explain the calculation explicitly in the bullet.
 - question: ask the author a direct question ending in '?'. Do not fill gaps with plausible assumptions.
 Do not infer instrument properties, noise, sampling,

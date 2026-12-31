@@ -2,7 +2,13 @@
 
 import re
 
-from methods.evidence import index_evidence, quantities
+from methods.evidence import (
+    METADATA,
+    MISSING,
+    index_evidence,
+    measurement_context,
+    quantities,
+)
 
 UNCERTAINTY = re.compile(
     r"±|\\pm\b|\+/-|\b(?:uncertaint\w*|error bars?|standard errors?|confidence intervals?|upper limits?)\b",
@@ -42,7 +48,7 @@ def inventory(
     log_name="experimental_log.md",
 ):
     """Index passages with one-based line numbers. Authors correct the source files."""
-    questions = []
+    line_questions = {}
     passages = []
     for source, text in ((idea_name, idea), (log_name, experimental_log)):
         heading = ""
@@ -80,8 +86,14 @@ def inventory(
                     "numbers": values,
                 }
             )
-            if TODO.search(body) or body.endswith("?"):
-                questions.append(f"Resolve the open item at {source} line {line}.")
+            field = METADATA.fullmatch(body)
+            if field and MISSING.fullmatch(field[2]):
+                line_questions[source, line] = f"What is the {field[1]} at {source} line {line}?"
+            elif TODO.search(body) or body.endswith("?"):
+                line_questions[source, line] = f"Resolve the open item at {source} line {line}."
+    figures = [{"name": f["name"], "caption": f.get("caption", "")} for f in user_figures]
+    measurements = index_evidence(passages, figures, log_name, line_questions=line_questions)
+    questions = list(line_questions.values())
     for tag, question in (
         ("objective", "What research question does this study address?"),
         ("method", "How were the measurements or simulations made?"),
@@ -98,8 +110,6 @@ def inventory(
         questions.append(
             "Are uncertainty estimates or upper limits available? Document any limitations."
         )
-    figures = [{"name": f["name"], "caption": f.get("caption", "")} for f in user_figures]
-    measurements = index_evidence(passages, figures, log_name)
     for figure in figures:
         if not figure["caption"].strip():
             questions.append(f"Supply a caption for {figure['name']}.")
@@ -154,14 +164,15 @@ def render_inventory(report):
                 lines.append(
                     f"    {item['quantity']}  |  {item['method']}  |  {item['value']} {item['unit']}"
                 )
+                if context := measurement_context(item):
+                    lines.append("    " + context)
             elif "caption" in item:
                 lines.extend(
                     "    " + line
                     for line in (item["id"] + "  " + item["name"] + "  " + item["caption"]).splitlines()
                 )
             else:
-                lines.append(
-                    f"    {item['source']} L{item['line']}  {item['key']}  {item.get('placement', '')}  {item.get('note', '')}"
-                )
+                reference = f"    {item['source']} L{item['line']}  {item['key']}"
+                lines.append(f"{reference}  {item.get('placement', '')}  {item.get('note', '')}".rstrip())
             lines.append("")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines).rstrip("\n") + "\n"

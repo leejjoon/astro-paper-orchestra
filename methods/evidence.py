@@ -33,9 +33,13 @@ def quantities(text):
         yield value, token
 
 
-# Prefer a four-column author table. For prose, recognize only the explicit
+# Prefer an author table. For prose, recognize only the explicit
 # "the <quantity> was <value> <unit> for <method>" comparison form.
 COLUMNS = ("quantity", "method", "value", "unit")
+EXTENDED_COLUMNS = COLUMNS + ("sample", "uncertainty", "convention", "status")
+MISSING = re.compile(r"(?:\?+|unknown|missing|TBD|TODO|FIXME|N/A)\.?", re.IGNORECASE)
+# A line introducing a list can end in a colon. Only inspect inline values.
+METADATA = re.compile(r"([A-Za-z][\w -]{0,60}):\s*(\S.*)")
 COMPARISON = re.compile(r"\bthe (?P<quantity>[\w -]{1,80}?) (?:was|is) (?=[+\-−.\d])", re.IGNORECASE)
 PAIR = re.compile(
     r"(?P<value>[-+−]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)\s+"
@@ -62,14 +66,44 @@ def comparison_values(text):
 def table_values(text):
     if "|" not in text:
         return ()
-    return tuple(x.strip() for x in text.strip("|").split("|"))
+    return tuple(x.strip() for x in text.removeprefix("|").removesuffix("|").split("|"))
 
 
-def index_evidence(passages, figures, log_name):
+def table_header(cells):
+    names = tuple(c.casefold() for c in cells)
+    return names if names in (COLUMNS, EXTENDED_COLUMNS) else None
+
+
+def measurement_context(item):
+    if "sample" not in item:
+        return ""
+    return (
+        f"Sample {item['sample']}. Uncertainty {item['uncertainty']} {item['unit']} "
+        f"({item['convention']}). Status {item['status']}."
+    )
+
+
+def invalid_fields(row):
+    for name, value in row.items():
+        if (
+            not value
+            or MISSING.fullmatch(value)
+            or value.endswith("?")
+            or (name == "unit" and re.search(r"\?|\sor\s", value, re.IGNORECASE))
+            or (name in ("value", "uncertainty") and not NUMBER.fullmatch(value.replace("−", "-")))
+            or (name == "uncertainty" and value.startswith(("-", "−")))
+        ):
+            yield name
+
+
+def index_evidence(passages, figures, log_name, *, line_questions=None):
     """Source roles, headings and line contents bind IDs to evidence across edits."""
     seen = Counter()
+    if line_questions is None:
+        line_questions = {}
     measurements = []
     next_row = None
+    columns = None
     for passage in passages:
         is_log = passage["source"] == log_name
         text = passage["text"]
@@ -80,14 +114,22 @@ def index_evidence(passages, figures, log_name):
             continue
         line = passage["line"]
         cells = table_values(text)
-        if tuple(c.casefold() for c in cells) == COLUMNS:
+        if header := table_header(cells):
+            columns = header
             next_row = line + 1
             continue
-        if next_row == line and len(cells) == 4:
+        if next_row == line and cells:
             next_row += 1
-            if not all(cells) or not NUMBER.fullmatch(cells[2].replace("−", "-")):
+            if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
                 continue
-            values = [dict(zip(COLUMNS, cells))]
+            row = dict(zip(columns, cells))
+            problems = list(invalid_fields(row)) if len(cells) == len(columns) else ["column count"]
+            if problems:
+                line_questions[log_name, line] = (
+                    f"Confirm the {', '.join(problems)} at {log_name} line {line}."
+                )
+                continue
+            values = [row]
         else:
             values = comparison_values(text)
         for i, item in enumerate(values):

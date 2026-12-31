@@ -7,6 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from methods.literature_tasks import search_tasks
 from methods.materials import inventory, quantities, render_inventory
 from methods.outline import body_headings, outline_parts, review_warnings
 from pipeline.cli import main
@@ -32,6 +33,44 @@ def warnings(outline, log="", figures=(), template=r"\section{Results}"):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_metadata_needs_an_inline_value(self):
+        lead = "We used the following settings:\nHyperparameters:"
+        log = lead + "\nPassband: optical\nStandard error 0.20."
+        report = inventory(
+            idea="Test calibration.", experimental_log=log,
+            user_figures=[], must_cite="required",
+        )
+        self.assertFalse(report["questions"])
+        self.assertFalse(warnings(plan("Results", text="Standard error 0.20."), log))
+        for marker in ("unknown.", "N/A", "?"):
+            records = "Passband: optical\n# Next run\nPassband: " + marker
+            self.assertIn("missing passband", warnings(plan("Results"), records))
+            self.assertFalse(warnings(plan("Results", text="What was the passband?"), records))
+
+    def test_neutral_results_and_leading_research_text(self):
+        outline = plan("Results", text="The target exhibits a shift. No confirmed detection.")
+        self.assertFalse(warnings(outline))
+        outline["intro_related_work_plan"] = {
+            "related_work_strategy": {"overview": "Our confirmed planets"}
+        }
+        self.assertIn("assumed discovery", warnings(outline))
+
+    def test_optional_and_malformed_search_lists(self):
+        outline = plan("Results")
+        sub = outline["section_plan"][0]["subsections"][0]
+        sub["citation_hints"] = None
+        outline["intro_related_work_plan"] = None
+        self.assertFalse(warnings(outline))
+        self.assertEqual(search_tasks(outline), [])
+        intro = {"search_directions": None}
+        outline["intro_related_work_plan"] = {"introduction_strategy": intro}
+        self.assertFalse(warnings(outline))
+        for value in ("stellar variability", [{}]):
+            intro["search_directions"] = value
+            self.assertIn("list of search phrases", warnings(outline))
+            with self.assertRaisesRegex(ValueError, "search_directions"):
+                search_tasks(outline)
+
     def test_journal_instructions(self):
         for name in ("aastex7", "openjournal", "iclr2025", "cvpr2025"):
             folder = ROOT / "templates" / name

@@ -3,7 +3,8 @@
 import re
 from collections import Counter
 
-from methods.evidence import FILE, REFERENCE, quantities
+from methods.evidence import FILE, METADATA, MISSING, REFERENCE, quantities
+from methods.literature_tasks import search_tasks
 
 NOVELTY = re.compile(
     r"\b(?:first (?:ever |systematic )?(?:study|comparison|detection|measurement|demonstration)|"
@@ -14,6 +15,14 @@ NOVELTY = re.compile(
 )
 TEX_REF = re.compile(r"\\(?:eqref|ref|autoref)\{([^{}]+)\}")
 LABEL = re.compile(r"\\label\{([^{}]+)\}")
+DISCOVERY = re.compile(
+    r"\b(?:(?<!no )confirmed (?:discovery|detections?|signals?|(?:exo)?planets?)|"
+    r"(?:discovery|confirmation) of (?:a |an |the )?(?:new )?(?:exo)?planet|"
+    r"(?:our|the target's) (?:detected |confirmed )?(?:exo)?planet|"
+    r"(?:our |the )?target (?:hosts|is known to|has (?:an? )?(?:exo)?planet))\b",
+    re.IGNORECASE,
+)
+FIELD_QUESTION = re.compile(r"(?:what|which) (?:was |is )?(?:the )?(.+?)(?: (?:was |is )?used)?")
 
 
 def body_headings(template):
@@ -90,9 +99,82 @@ def reference_ids(text):
     }
 
 
+def interpretation_warnings(plan, idea, log):
+    """Surface leading language and compare explicit author fields with the plan."""
+    def words(text):
+        return " ".join(re.findall(r"\w+", text.casefold()))
+
+    supplied = set()
+    missing = {}
+    for number, line in enumerate(log.splitlines(), 1):
+        if field := METADATA.fullmatch(line.strip()):
+            if MISSING.fullmatch(field[2]):
+                missing[words(field[1])] = number
+            else:
+                supplied.add(words(field[1]))
+    # A value in one observing run cannot answer a gap in another.
+    supplied.difference_update(missing)
+
+    def check(where, text):
+        if text and DISCOVERY.search(text):
+            yield "outline: " + where, "Check for an assumed discovery or unsupported target property."
+
+    for i, section in enumerate(plan["section_plan"], 1):
+        yield from check(f"section {i} title", section["section_title"])
+        for j, sub in enumerate(section["subsections"], 1):
+            yield from check(f"section {i}, subsection {j} title", sub.get("subsection_title"))
+    questions = set()
+    body = []
+    for location, text in bullets(plan):
+        yield from check(location, text)
+        if not text.rstrip().endswith("?"):
+            body.append(text.casefold())
+            continue
+        key = words(text)
+        if key in questions:
+            yield "outline: " + location, "Repeated author question."
+        questions.add(key)
+        if (match := FIELD_QUESTION.fullmatch(key)) and match[1] in supplied:
+            yield "outline: " + location, f"Check the supplied {match[1]} before asking again."
+    for name, number in missing.items():
+        if not any(f" {name} " in f" {q} " for q in questions):
+            yield "outline: questions", f"Ask about the missing {name} on log line {number}."
+
+    research = plan.get("intro_related_work_plan") or {}
+    intro = research.get("introduction_strategy") or {}
+    for field in ("hook_hypothesis", "problem_gap_hypothesis"):
+        yield from check(field, intro.get(field))
+    related = research.get("related_work_strategy") or {}
+    yield from check("related work overview", related.get("overview"))
+    for i, part in enumerate(related.get("subsections", []), 1):
+        for field in (
+            "subsection_title", "limitation_hypothesis", "sota_investigation_mission",
+            "methodology_cluster", "bridge_to_our_method",
+        ):
+            yield from check(f"related work {i} {field}", part.get(field))
+    coverage = {"body": body}
+    try:
+        tasks = search_tasks(plan)
+    except ValueError as exc:
+        yield "outline: searches", str(exc)
+    else:
+        coverage["searches"] = []
+        for i, task in enumerate(tasks, 1):
+            yield from check(f"search {i}", task["focus"])
+            coverage["searches"].append(task["focus"].casefold())
+    for line, text in enumerate(idea.splitlines(), 1):
+        label, _, topic = text.partition(":")
+        topic = topic.strip().casefold()
+        if label.strip().casefold() == "alternative" and topic:
+            for where, texts in coverage.items():
+                if not any(topic in value for value in texts):
+                    yield "outline: " + where, f"Check coverage of the alternative on idea line {line}."
+
+
 def evidence_warnings(
     plan, figures, idea, experimental_log, *, check_files=True, log_name="experimental_log.md"
 ):
+    yield from interpretation_warnings(plan, idea, experimental_log)
     captions = "\n".join(f.get("caption", "") for f in figures)
     evidence = f"{idea}\n{experimental_log}\n{captions}"
     known = {value for value, _ in quantities(evidence)}
