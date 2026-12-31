@@ -39,7 +39,7 @@ class SearchProperties(unittest.TestCase):
 
             def validate():
                 return validate_reply(
-                    RESEARCH_ID, reply, schema, set(), cutoff="2026-10",
+                    RESEARCH_ID, reply, schema, cutoff="2026-10",
                     repairs=[] if v31 else None,
                 )
 

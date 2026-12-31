@@ -46,14 +46,15 @@ and topic titles can also use these terms without a matching log value.
   `21 cm power spectrum`. A bare length such as `21 cm aperture` still
   needs a source.
 
-The worker checks for result language around these terms. It rejects
+The worker accepts `2MASS source detection completeness` and rejects
 “the target shows 21 cm emission” even if the log mentions 21 records.
-This check uses keywords, so authors still need to review the science.
-Accepted phrases keep their original wording.
-The worker checks the remaining numbers even inside these fields.
-For example, `2MASS sample 999` still needs evidence for 999. The exception
-does not apply to methods, questions, relevance, overview prose or the body.
-Other numbers in generated prose must occur in the experimental log. Both workers
+The [local checks](../../design/scientific-validation.md) preserve the
+original search wording. Authors still need to review the science.
+
+Generated fields cannot borrow numbers from the log. For example,
+`2MASS sample 999` is rejected even if 999 records were logged. A numerical
+assertion belongs in a source-linked body bullet. The worker checks those
+bullets against the original records after assembly. Both workers
 raise a non-retryable `OutlineValidation` error for invalid replies. Its details
 give the first failing field path and rule. Array indices start at zero. Unknown
 properties are reported at the containing object to avoid recording generated keys.

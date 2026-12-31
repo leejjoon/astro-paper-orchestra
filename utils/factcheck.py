@@ -1,19 +1,17 @@
-"""Flag missing values and conflicting signs or units in a LaTeX draft.
+"""Compare draft quantities with the supplied materials for author review.
 
-This is a deterministic check, not an LLM review: every number in the .tex body is
-compared, by value, with every number in the sources (idea, experimental log, figure
-captions, and any extra files such as JSON reports). Numbers found nowhere are
-reported with their line and context, for a human to check. Small bare integers (0-10),
-and numbers inside \\ref, \\cite, \\label, \\includegraphics options and similar
-commands are skipped.
+Keep signs, bounds, symmetric errors and explicit method labels together.
+Skip small bare integers and numbers inside citation and formatting commands.
 """
 
 import json
 import os
 import re
-from typing import Dict, Iterable, List, Set, Tuple
+from decimal import Decimal
+from typing import Dict, Iterable, List, Set
 
 from utils.latex import CITATION, document_body
+from utils.physical import Observation, SourceIndex
 
 _SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:[eE]([-+]?\d+))?(?![\d_])")
@@ -23,12 +21,11 @@ _VELOCITY_UNIT = (
     r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
 )
 _VELOCITY = re.compile(r"(?<=\d)\s*" + _VELOCITY_UNIT)
-_FRACTION_UNIT = r"ppm\b|percent\b|%"
-_UNIT = re.compile(rf"[^\S\r\n]*([ck]?m/s(?![\w^⁻])|{_FRACTION_UNIT})", re.IGNORECASE)
-# Join a Markdown value to its next cell only if the entire cell is a known unit.
+_OTHER_UNIT = r"(?:(?i:ppm|percent)|[muµμ]?Jy|ms|s|[ck]?m)(?![\w/^⁻²³])|%"
+_UNIT = re.compile(rf"[^\S\r\n]*([ck]?m/s(?![\w^⁻²³])|{_OTHER_UNIT})")
 _UNIT_CELL = re.compile(
-    rf"(?<=\d)[ \t]*\|[ \t]*(?=(?:{_VELOCITY_UNIT}|{_FRACTION_UNIT})[ \t]*(?:\||$))",
-    re.MULTILINE | re.IGNORECASE,
+    rf"(?<=\d)[ \t]*\|[ \t]*(?=(?:{_VELOCITY_UNIT}|{_OTHER_UNIT})[ \t]*(?:\||$))",
+    re.MULTILINE,
 )
 
 
@@ -41,7 +38,9 @@ def _normalize_signs(text):
     # Preserve explicit unary signs before discarding TeX groups and spacing.
     # Some sources use an attached en dash for minus. A spaced dash after
     # a label ("Run A – 7.3") or between numbers is a separator.
-    text = text.replace("+/-", "±")
+    text = text.replace("+/-", "±").replace(r"\pm", "±")
+    text = re.sub(r"\\(?:leq?|lesssim)\b", "≤", text)
+    text = re.sub(r"\\(?:geq?|gtrsim)\b", "≥", text)
     text = re.sub(r"–(?!\d)", " ", text).replace("–", "-")
     text = re.sub(r"(?<=\d)[ \t]+−[ \t]+(?=\d)", " - ", text)
     text = text.replace("{-}", "−").replace("{−}", "−")
@@ -104,60 +103,99 @@ def _normalize_tex(text: str) -> str:
     return text
 
 
-def _numbers(text: str) -> Iterable[Tuple[float, str, int]]:
-    for m in _NUM.finditer(text):
-        whole, frac, exp = m.group(1), m.group(2) or "", m.group(3)
-        literal = whole.replace(",", "") + frac
-        try:
-            value = float(literal + (f"e{exp}" if exp else ""))
-        except ValueError:
-            continue
-        yield value, m.group(0), m.start()
+def _unit(text, end):
+    match = _UNIT.match(text, end)
+    unit = match.group(1) if match else ""
+    if unit.lower() in ("percent", "ppm"):
+        unit = "%" if unit.lower() == "percent" else "ppm"
+    elif unit in ("µJy", "μJy"):
+        unit = "uJy"
+    return unit, match.end() if match else end
 
 
-def _measurement(text, pos, literal):
-    match = _UNIT.match(text, pos + len(literal))
-    unit = match.group(1).lower().replace("percent", "%") if match else ""
+def _negative(text, pos):
     sign = pos - 1
     if sign < 0 or text[sign] != "-":
-        return False, unit
+        return False
     # Exclude ranges and identifiers such as 12-18 and Kepler-452.
-    return sign == 0 or (not text[sign - 1].isalnum() and text[sign - 1] != "-"), unit
+    return sign == 0 or (not text[sign - 1].isalnum() and text[sign - 1] != "-")
 
 
-def _source_index(texts):
-    values = {}
-    for t in texts:
-        # A Markdown list marker is separate from the sign of its first value.
-        raw = re.sub(r"(?m)^[ \t]*-[ \t]+", "", t)
-        raw = _unwrap_units(_normalize_signs(raw)).replace(r"\%", "%").replace(r"\,", " ").replace("~", " ")
-        raw = _UNIT_CELL.sub(" ", raw.replace("$", " "))
-        text = _normalize_source(velocity_notation(raw))
-        for v, literal, pos in _numbers(text):
-            values.setdefault(round(v, 12), set()).add(_measurement(text, pos, literal))
-    return values
+_LIMIT = re.compile(r"(?:([<>≤≥])|\b(upper|lower) limit(?: of| is| was)?)\s*[:=]?\s*[+-]?\s*$", re.I)
+_METHOD = re.compile(r"\s+for\s+([\w -]{1,80}?)(?=[.,;]| and |$)", re.I)
+_CARD = re.compile(r"\bfor\s+([\w -]{1,80}?)\s*=\s*[+-]?\s*$", re.I)
+_ERROR = re.compile(r"\s*±\s*")
+_GROUP_END = re.compile(r"\s*\)")
+_LABEL_UNIT = re.compile(r"\s*\|?[^|]*\(([^()|]+)\)\s*\|")
+
+
+def _observations(text, source, line, original):
+    cells = [cell.strip() for cell in original.strip().strip("|").split("|")]
+    table = len(cells) == 4 and _NUM.fullmatch(cells[2].lstrip("+-−"))
+    # A two-cell row may supply the unit in its label, e.g. | RV (km/s) | ... |.
+    label = _LABEL_UNIT.match(text) if len(cells) == 2 else None
+    label_unit = ""
+    if label and _UNIT.fullmatch(label[1]):
+        label_unit, _ = _unit(label[1], 0)
+    skip = 0
+    for match in _NUM.finditer(text):
+        pos, literal = match.start(), match.group()
+        if pos < skip:
+            continue
+        unit, end = _unit(text, match.end())
+        error = None
+        marker = _ERROR.match(text, end)
+        if marker and (other := _NUM.match(text, marker.end())):
+            error_unit, error_end = _unit(text, other.end())
+            if not error_unit and (close := _GROUP_END.match(text, other.end())):
+                error_unit, error_end = _unit(text, close.end())
+            if not unit or not error_unit or unit == error_unit:
+                unit = unit or error_unit
+                error = Decimal(other.group().replace(",", ""))
+                end = skip = error_end
+        if not unit and label and pos >= label.end():
+            unit = label_unit
+        scope = _METHOD.match(text, end)
+        method = scope[1].strip() if scope else ""
+        prefix = text[max(0, pos - 180):pos]
+        if card := _CARD.search(prefix):
+            method = card[1].strip()
+            prefix = prefix[:card.start()]
+        limit = ""
+        if bound := _LIMIT.search(prefix):
+            limit = "upper" if (bound[1] or bound[2]).lower() in ("<", "≤", "upper") else "lower"
+        if table and literal == cells[2].lstrip("+-−"):
+            method = cells[1]
+            if bound := re.search(r"\b(upper|lower) limit\b", cells[0], re.I):
+                limit = bound[1].lower()
+        yield Observation(
+            source, line, original, literal, pos, Decimal(literal.replace(",", "")),
+            _negative(text, pos), unit, method, limit, error,
+        )
+
+
+def observations(sources):
+    """Keep raw notation, method and source coordinates alongside parsed magnitudes."""
+    for name, source in sources.items():
+        for line, original in enumerate(source.splitlines(), 1):
+            raw = re.sub(r"^[ \t]*-[ \t]+", "", original)
+            raw = _unwrap_units(_normalize_signs(raw)).replace(r"\%", "%").replace(r"\,", " ").replace("~", " ")
+            raw = _UNIT_CELL.sub(" ", raw.replace("$", " "))
+            text = _normalize_source(velocity_notation(raw))
+            yield from _observations(text, name, line, original)
 
 
 def source_values(texts: Iterable[str]) -> Set[float]:
-    return set(_source_index(texts))
-
-
-def _conflict(known, negative, unit):
-    if not known:
-        return "Value absent from supplied materials"
-    # Compare signs within the matching unit. An unrelated occurrence of
-    # the same magnitude cannot supply the missing sign for this unit.
-    units = {u for _, u in known if u}
-    if unit and units and unit not in units:
-        return "Unit differs from " + ", ".join(sorted(units))
-    signs = {sign for sign, u in known if not unit or not units or u == unit}
-    if negative not in signs:
-        return "Sign differs from supplied materials"
-    return None
+    values = set()
+    for obs in observations(dict(enumerate(texts))):
+        values.add(round(float(obs.magnitude), 12))
+        if obs.uncertainty is not None:
+            values.add(round(float(obs.uncertainty), 12))
+    return values
 
 
 def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
-    known = _source_index(sources.values())
+    known = SourceIndex(observations(sources))
     body, offset_lines = document_body(tex)
     findings = []
     cited_lines = set()
@@ -169,11 +207,12 @@ def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
     prose = CITATION.sub(strip_citation, body)
     for lineno, line in enumerate(prose.splitlines(), start=offset_lines + 1):
         norm = velocity_notation(_normalize_tex(_unwrap_units(_normalize_signs(line))))
-        for value, literal, pos in _numbers(norm):
-            negative, unit = _measurement(norm, pos, literal)
-            if not unit and value.is_integer() and 0 <= value <= 10:
+        for obs in _observations(norm, "draft", lineno, line):
+            literal, pos, negative = obs.literal, obs.position, obs.negative
+            if (not obs.unit and not obs.limit and obs.uncertainty is None
+                    and obs.magnitude <= 10 and obs.magnitude == obs.magnitude.to_integral_value()):
                 continue
-            issue = _conflict(known.get(round(value, 12)), negative, unit)
+            issue = known.conflict(obs)
             if not issue:
                 continue
             context = norm[max(0, pos - 60): pos + 40].strip()

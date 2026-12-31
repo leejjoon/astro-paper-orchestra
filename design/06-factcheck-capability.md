@@ -40,11 +40,12 @@ PY
 
 The value 42 appears in the log. The report flags **57 on line 3** and **TODO on line 4**.
 The [expected JSON](examples/factcheck/expected-v2.json) gives the exact row fields.
-For recognized velocities, ppm and percentages, the checker compares the sign
-within the same unit when that unit is recorded. Unrecognized or missing units
-limit the comparison. Small integers without a recognized unit and some LaTeX
-commands are skipped. A matching quantity for a different sample can still
-suppress a warning.
+The [quantity checks](scientific-validation.md#measurement-comparison)
+compare recognized units on a common scale. They retain signs, symmetric
+uncertainties, upper and lower bounds and explicit method labels.
+Missing or unrecognized units limit the comparison. Small bare integers
+and some LaTeX commands are skipped. A matching quantity from a different
+sample can still suppress a warning when the labels are missing.
 Treat findings as prompts for review. A clean report cannot establish scientific validity.
 
 ## Report versions

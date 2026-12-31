@@ -84,6 +84,25 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
+    async def test_paired_physical_quantities_match_local_results(self):
+        t = self.transport
+        for log, draft, reason in json.loads((FIXTURE / "quantities.json").read_text()):
+            with self.subTest(log=log, draft=draft):
+                cited = draft + r" \citep{Atlas}."
+                t.artifacts["log"] = log.encode()
+                t.artifacts["draft"] = cited.encode()
+                result = await self.execute()
+                manifest = json.loads(t.artifacts[result["bundleArtifactId"]])
+                data = json.loads(t.artifacts[manifest["reports"]["json"]])
+                self.assertEqual(data["schemaVersion"], 2)
+                self.assertEqual(data["findings"], check(cited, {"log": log}, detailed=True))
+                self.assertEqual(len(data["findings"]), int(bool(reason)))
+                if reason:
+                    row = data["findings"][0]
+                    self.assertTrue(row["issue"].startswith(reason))
+                    self.assertNotIn("citecheck", row["issue"])
+                    self.assertIn("citecheck", row["review"])
+
     async def test_numerical_reasons_match_local_checker_and_keep_citation_advice_separate(self):
         t = self.transport
         log = "The velocity was +7.3 m/s."
