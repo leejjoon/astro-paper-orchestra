@@ -56,10 +56,14 @@ introduces no application dependency.
   Duplicated keys and incompatible works sharing one corpus path are withheld
   from lookup. Verify the correct publication before using a fresh key or
   [migrating a verified binding](literature-research.md#migrate-an-existing-manuscript).
-- Existing ADS URLs retain priority. DOI-backed corpus IDs keep their original
-  case and slash-to-underscore mapping. An explicit bibcode can resolve an
+- ADS paths under `/abs/` retain priority, including the Strasbourg mirror.
+  Fragment links under `/#abs/` contribute an ADS identifier but keep an
+  existing DOI location. DOI-backed corpus IDs keep their original case,
+  escaped underscores and slash-to-underscore mapping. Matching and publisher
+  links use unescaped underscores. An explicit bibcode can resolve an
   entry without a DOI or ADS URL. A bare eprint can identify a work for
-  research but does not establish that the paper is available only on arXiv.
+  research when it matches arXiv syntax. Other archive entries such as HAL
+  remain in the source fields without being treated as arXiv identifiers.
   Keep existing file names, author BibTeX and review reports. If a newly
   resolved macro or corrected identifier points elsewhere, verify the source
   and reindex the right document before repeating citecheck.

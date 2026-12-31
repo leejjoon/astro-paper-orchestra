@@ -23,16 +23,18 @@ def arxiv_doi(doi):
     return None
 
 
-def doi_value(value):
-    """Strip a resolver wrapper but preserve the spelling used in corpus filenames."""
+def doi_value(value, *, corpus=False):
+    """Retain TeX-escaped underscores only in historical corpus filenames."""
     doi = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", value.strip(), flags=re.I)
+    original = doi
+    doi = doi.replace(r"\_", "_")
     if not re.fullmatch(r"10\.[0-9]{4,9}/[^\s?#\\{}]+", doi):
         return None
     if re.search(r"10\.[0-9]{4,9}/", doi[1:]):
         return None
     if doi.startswith("10.48550/") and not arxiv_doi(doi):
         return None
-    return doi
+    return original if corpus else doi
 
 
 def identifier(value, scheme=None):
@@ -46,7 +48,8 @@ def identifier(value, scheme=None):
             return "arxiv:" + match["work"]
     if scheme in (None, "ads"):
         url = re.fullmatch(
-            r"https?://(?:ui\.adsabs|adsabs)\.harvard\.edu/abs/([^/?#]+)(?:/abstract)?/?",
+            r"https?://(?:(?:ui\.)?adsabs\.harvard\.edu|cdsads\.u-strasbg\.fr)"
+            r"/#?abs/([^/?#]+)(?:/abstract)?/?",
             value, re.I,
         )
         raw = unquote(url[1]) if url else re.sub(r"^ads:\s*", "", value, flags=re.I)
@@ -81,8 +84,16 @@ def _entry_ids(entry):
         value = entry.get(field)
         if not value:
             continue
-        if field == "eprint" and entry.get("archiveprefix", "arxiv").lower() != "arxiv":
-            continue
+        if field == "eprint":
+            archive = (entry.get("archiveprefix") or entry.get("eprinttype") or "").strip()
+            if archive and archive.lower() != "arxiv":
+                continue
+            # An untyped eprint can belong to another archive (e.g. HAL).
+            # Still validate malformed arXiv IDs, including invalid versions.
+            if not archive and not re.match(
+                r"(?:arxiv\b|https?://arxiv\.org/|\d{4}\.|[a-z][a-z.-]*/\d)", value.strip(), re.I
+            ):
+                continue
         ref = identifier(value, scheme)
         if not ref or ids.setdefault(scheme, ref) != ref:
             raise ValueError(f"Invalid or conflicting {field} for {entry['ID']}")
