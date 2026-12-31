@@ -10,3 +10,4 @@ paper_output*
 /SCICOLLAB-NOTES.md
 *.pem
 *.key
+.hypothesis/

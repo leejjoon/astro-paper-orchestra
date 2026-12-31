@@ -362,7 +362,9 @@ including escalated reads. It rereads excerpt-only verdicts and old cache entrie
 for repeated identical citation commands on one line. Use `fresh=True` or `--fresh`
 to bypass all cached verdicts.
 
-Run the offline suite from the repository root with `python -m unittest discover -s tests`.
+Install the test dependencies with `python -m pip install -r requirements-test.txt`
+and run the offline suite from the repository root with `python -m unittest discover -s tests`.
+See [offline property tests](tests/README.md) for focused runs and failure replay.
 
 ### Interactive Demo
 
