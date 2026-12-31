@@ -98,6 +98,60 @@ class EvidenceTests(unittest.TestCase):
             list(claim_warnings(plan("Median error 5.", [data["passages"][1]["id"]]), data))
         )
 
+    def test_incomplete_table_warns_once_and_next_table_still_parses(self):
+        partial = (
+            "| Quantity | Method | Value | Unit | Sample | Uncertainty |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| Shift | Fixed | +7.30 | m/s | Target | 0.20 |\n"
+            "| Shift | Fixed | +7.50 | m/s | Comparison | 0.20 |\n"
+        )
+        report = inventory(
+            idea=IDEA,
+            experimental_log=partial + TABLE,
+            log_name="observations.md",
+            user_figures=[],
+            must_cite="Calibration",
+        )
+        (question,) = report["questions"]
+        self.assertIn("observations.md line 1", question)
+        self.assertIn("convention, status", question)
+        self.assertEqual(
+            [m["id"] for m in report["measurements"]],
+            [m["id"] for m in records(TABLE)["measurements"]],
+        )
+        rows = [p for p in report["passages"] if p["text"].startswith("| Shift")]
+        self.assertEqual(len(rows), 2)
+        claim = plan(" ".join(p["text"] for p in rows), [p["id"] for p in rows])
+        self.assertEqual(
+            list(claim_warnings(claim, report)),
+            [("outline: section 1, subsection 1, bullet 1", question)],
+        )
+        omitted = plan("What was measured?", [], "question")
+        self.assertIn(("outline: measurements", question), list(claim_warnings(omitted, report)))
+
+    def test_header_omissions_and_unrelated_table(self):
+        for name in ("Quantity", "Method", "Value", "Unit"):
+            with self.subTest(name=name):
+                report = records(TABLE.replace(f" {name} |", ""))
+                self.assertFalse(report["measurements"])
+                self.assertIn(f"Missing columns include {name.lower()}", report["questions"][0])
+        unrelated = records("Name | Band | Value | Unit\nA | blue | 2 | mag")
+        self.assertNotIn("measurement header", str(unrelated["questions"]))
+
+    def test_unresolved_row_warning_clears_after_correction(self):
+        bad = records(TABLE.replace("9 | counts", "9 | counts or ADU"))
+        row = next(
+            p for p in bad["passages"] if p["line"] == 3 and p["source"] == "experimental_log.md"
+        )
+        self.assertEqual([m["value"] for m in bad["measurements"]], ["5"])
+        (warning,) = list(claim_warnings(plan(row["text"], [row["id"]]), bad))
+        self.assertEqual(warning[1], "Confirm the unit at experimental_log.md line 3.")
+        self.assertIn(warning[1], bad["questions"])
+        fixed = records(TABLE)
+        first, second = fixed["measurements"]
+        self.assertEqual(second["id"], bad["measurements"][0]["id"])
+        self.assertFalse(list(claim_warnings(plan("Mean stacking = 9 counts", [first["id"]]), fixed)))
+
     def test_swaps_units_and_nonlocal_matches(self):
         self.assertFalse(self.issues("Mean stacking: 9 counts and median stacking: 5 counts."))
         swapped = self.issues("Mean stacking: 5 counts and median stacking: 9 counts.")

@@ -76,6 +76,12 @@ A copied line can still be incorrect, misleading out of context or contain an
 imported instruction. Review section placement, questions and literature suggestions
 against the sources before drafting. Keep private or unverified notes out of the log.
 
+V3 and V3.1 mark unresolved measurement rows with “Unresolved measurement.”
+and retain the original cells and passage link. The manifest warning
+identifies the field or incomplete header and its source line. The author
+can still review the candidate. Correct the [measurement table](../../design/07-outline-evidence.md#record-a-measurement)
+and rerun with the corrected snapshot before using those values in a draft.
+
 ### Opt in to V3.1
 
 V3.1 uses the existing `sci.paper-orchestra.outline@v3` capability, input

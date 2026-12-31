@@ -380,6 +380,42 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
         _, plan = await self.execute()
         self.assertIn("Velocity offset for Cross correlation = -2.40 km/s.", json.dumps(plan))
 
+    async def test_unresolved_table_passages_are_flagged_in_plan_and_manifest(self):
+        cases = [
+            (
+                "Quantity|Method|Value|Unit|Sample|Uncertainty",
+                "Shift|Fixed|+7.30|m/s|Target|0.20",
+                "measurement header at experimental_log.md line 1",
+            ),
+            (
+                "Quantity|Method|Value|Unit",
+                "Shift|Fixed|+7.30|m/s or km/s",
+                "unit at experimental_log.md line 2",
+            ),
+        ]
+        for host in (StagedOutlineHost, StagedOutline31Host):
+            for header, row, expected in cases:
+                with self.subTest(host=host, header=header):
+                    self.host = host(self.t, "test")
+                    self.t.artifacts["experimentalLog"] = f"{header}\n{row}".encode()
+                    reply = research()
+                    if host is StagedOutline31Host:
+                        del reply["overview"]
+                    self.t.generate.side_effect = [generation(body()), generation(reply)]
+                    bundle, plan = await self.execute()
+                    results = plan["section_plan"][1]["subsections"][0]
+                    text = results["content_bullets"][0]
+                    self.assertIn(f"Unresolved measurement. {row}", text)
+                    self.assertNotIn(header, text)
+                    self.assertTrue(valid_outline(plan, bundle["evidence"]))
+                    self.assertFalse(any(key.startswith("m-") for key in bundle["evidence"]))
+                    passage, figure = results["claim_links"][0]["evidence_ids"]
+                    self.assertEqual(bundle["evidence"][passage]["line"], 2)
+                    self.assertEqual(bundle["evidence"][figure]["figure"], "residuals.pdf")
+                    (warning,) = [w for w in bundle["warnings"] if expected in w["message"]]
+                    self.assertEqual(warning["where"], "outline: section 2, subsection 1, bullet 1")
+                    self.assertNotIn(row, warning["message"])
+
     async def test_sample_and_uncertainty_follow_the_measurement(self):
         self.t.artifacts["experimentalLog"] = (
             b"| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |\n"
