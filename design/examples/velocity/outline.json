@@ -1,0 +1,169 @@
+{
+  "intro_related_work_plan": {
+    "introduction_strategy": {
+      "hook_hypothesis": "What can cause apparent radial velocity shifts?",
+      "problem_gap_hypothesis": "How can the two explanations be distinguished?",
+      "search_directions": [
+        "instrumental drift"
+      ]
+    },
+    "related_work_strategy": {
+      "subsections": [
+        {
+          "subsection_title": "Astrophysical alternatives",
+          "limitation_hypothesis": "Could the target itself have changed?",
+          "limitation_search_queries": [
+            "stellar variability"
+          ],
+          "methodology_cluster": "Monitoring stellar spectra",
+          "sota_investigation_mission": "Review stellar variability on short baselines.",
+          "bridge_to_our_method": "Compare with the control spectrum."
+        }
+      ],
+      "overview": "Compare instrumental drift with stellar variability."
+    }
+  },
+  "section_plan": [
+    {
+      "section_title": "Observations",
+      "subsections": [
+        {
+          "subsection_title": "Target and comparison spectra",
+          "content_bullets": [
+            "On successive nights we recorded synthetic spectra of the target and a stable comparison star through the same spectrograph.",
+            "Time standard: UTC",
+            "Passband: optical"
+          ],
+          "citation_hints": [],
+          "claim_links": [
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-391aed306eaa"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-b0e0317d88c7"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-7810907cbcef"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "section_title": "Methods",
+      "subsections": [
+        {
+          "subsection_title": "Calibration and extraction",
+          "content_bullets": [
+            "Measure the second night relative to the first with a fixed wavelength solution. Positive velocities indicate recession.",
+            "For the drift correction subtract the comparison shift from the target shift. Combine independent standard errors in quadrature.",
+            "An earlier extraction used a faulty order mask. Retain it only for provenance."
+          ],
+          "citation_hints": [],
+          "claim_links": [
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-02ff80ddc0eb"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-bc77053de76b"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-5f800f9da35b"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "section_title": "Results",
+      "subsections": [
+        {
+          "subsection_title": "Velocity shifts under both calibrations",
+          "content_bullets": [
+            "Velocity shift for Early extraction = +7.03 m/s. Sample Target. Uncertainty 0.30 m/s (standard error). Status superseded.",
+            "Velocity shift for Fixed calibration = +7.30 m/s. Sample Target. Uncertainty 0.20 m/s (standard error). Status provisional.",
+            "Velocity shift for Fixed calibration = +7.50 m/s. Sample Comparison. Uncertainty 0.20 m/s (standard error). Status provisional.",
+            "Velocity shift for Drift correction = -0.20 m/s. Sample Target. Uncertainty 0.28 m/s (standard error). Status current.",
+            "Use velocity.pdf to compare the fixed and corrected shifts with their standard errors."
+          ],
+          "citation_hints": [],
+          "claim_links": [
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-bbe819b9cf11",
+                "m-72b27fc2d619"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-ed79596bcd50",
+                "m-4a10d1ea4918"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-ed88d050b442",
+                "m-f47750289008"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-96e5b68259dc",
+                "m-2c3a5fe935e2"
+              ]
+            },
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "f-fba04f17c346"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "section_title": "Discussion",
+      "subsections": [
+        {
+          "subsection_title": "Limits of the drift correction",
+          "content_bullets": [
+            "The comparison shift suggests instrumental drift. The corrected target shift is consistent with zero. These observations cannot exclude stellar variability."
+          ],
+          "citation_hints": [],
+          "claim_links": [
+            {
+              "kind": "source",
+              "evidence_ids": [
+                "p-2e11ec5d45f2"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "plotting_plan": []
+}

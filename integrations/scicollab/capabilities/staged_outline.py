@@ -9,9 +9,14 @@ from decimal import Decimal
 from jsonschema import Draft202012Validator
 from scicollab.worker_sdk import CapabilityMeta, UIHints
 
-from methods.evidence import COLUMNS, FILE, table_values
+from methods.evidence import FILE, measurement_context, table_header, table_values
 from methods.outline_review import body_headings
-from methods.plan_validation import LINE_CONTEXTS, SURVEYS, staged_plan_issue, text_issue
+from methods.plan_validation import (
+    LINE_CONTEXTS,
+    SURVEYS,
+    staged_plan_issue,
+    text_issue,
+)
 
 from ..artifacts import invalid
 from ..outline_schema import TEXT, choices, record, schema_issue
@@ -153,13 +158,15 @@ def evidence_cards(records):
             continue
         text = p["text"]
         cells = table_values(text)
-        if tuple(x.casefold() for x in cells) == COLUMNS or re.fullmatch(r"[| :\-]+", text):
+        if table_header(cells) or re.fullmatch(r"[| :\-]+", text):
             continue
         measurements = by_passage[p["id"]]
-        if len(cells) == 4 and len(measurements) == 1 and cells[2] == measurements[0]["value"]:
+        if len(cells) >= 4 and len(measurements) == 1 and cells[2] == measurements[0]["value"]:
             # Preserve the original strings, including signs and trailing zeros.
             (m,) = measurements
             text = f"{m['quantity']} for {m['method']} = {m['value']} {m['unit']}."
+            if context := measurement_context(m):
+                text += " " + context
         cards[f"e{len(cards) + 1}"] = (text, [p["id"], *(m["id"] for m in measurements)])
     if not cards:
         raise invalid("A staged outline needs experimental log passages.")

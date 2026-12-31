@@ -1,0 +1,8 @@
+default: may_cite
+papers:
+  Calibration:
+    policy: must_cite
+    sections: [Methods]
+  Control:
+    sections: [Discussion]
+    note: Compare the control observation with the target.

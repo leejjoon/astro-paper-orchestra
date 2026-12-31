@@ -17,6 +17,26 @@ single numeric value in each value cell. Keep the sign and significant digits.
 | Median absolute flux error | Mean stacking | 9 | counts |
 | Median absolute flux error | Median stacking | 5 | counts |
 
+To keep the sample and uncertainty on the same row, append all four
+columns shown in the [radial velocity example](examples/velocity/README.md).
+
+| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Velocity shift | Fixed calibration | +7.30 | m/s | Target | 0.20 | standard error | provisional |
+
+Use a nonnegative uncertainty in the measurement unit. The convention and
+status are author labels. Record asymmetric errors or more complex limits
+separately in prose. Empty fields, explicit unknowns, nonnumeric values
+or uncertainties, and units containing `?` or the word `or` prompt a
+line-specific question. These rows remain passages without a measurement ID.
+The inventory performs no unit conversion.
+
+For an extended measurement, keep its qualifiers immediately after the
+method and value in the outline. For example, write “Fixed calibration =
++7.30 m/s. Sample Target. Uncertainty 0.20 m/s (standard error). Status
+provisional.” The review checks this literal form, so rephrasing can
+prompt a warning.
+
 The inventory can also recognize a narrow prose pattern, such as “The median
 absolute flux error was 9 counts for mean stacking and 5 counts for median
 stacking.” Check the parsed fields in `materials.md`. Other prose remains
@@ -74,6 +94,15 @@ measurements, missed figure links and some unsupported descriptions. They
 do not verify calculations, scientific meaning, the contents of figures or
 claims of novelty. A rephrasing may trigger a warning. Search hypotheses,
 citation hints and plotting proposals remain separate review tasks.
+
+The review flags some discovery claims and assumptions about the target
+in titles, questions, bullets and search terms. To check alternatives, add
+one line per topic in `idea.md`, such as `Alternative: stellar variability`.
+Review looks for each phrase in both body statements and proposed searches,
+ignoring case. It cannot judge whether a mention gives the alternative a
+fair hearing. Explicit log entries such as `Passband: unknown` prompt an
+author question. The review also checks repeated questions and simple
+requests for fields already supplied, such as “What was the passband?”
 
 ## Check a correction offline
 

@@ -2,7 +2,7 @@
 
 import re
 
-from methods.evidence import quantities
+from methods.evidence import measurement_context, quantities
 
 
 class InvalidClaimLinks(ValueError):
@@ -91,11 +91,18 @@ def measurement_warnings(text, cited, measurements):
             rf"{amount}\s*\((?:(?i:method)\s*:\s*)?{article}{name}\s*\)|"
             rf"{name}\s*(?:[:=]|was|is|gave|yielded)\s*{amount}"
         )
-        if not re.search(pattern, text.replace("−", "-")):
+        normalized = text.replace("−", "-")
+        if not re.search(pattern, normalized):
             yield (
                 f"Check {item['id']}. Expected {item['method']} with {item['value']} {item['unit']} "
                 f"for {item['quantity']} at {item['source']} line {item['line']}."
             )
+            continue
+        if context := measurement_context(item):
+            # Keep each method/value next to its own qualifiers in multi-row bullets.
+            suffix = re.escape(context.replace("−", "-"))
+            if not re.search(rf"(?:{pattern})[.,]?\s+{suffix}", normalized):
+                yield f"Check sample, uncertainty and status for {item['id']}. Expected {context}"
 
 
 def claim_warnings(plan, report):
@@ -112,6 +119,7 @@ def claim_warnings(plan, report):
         values[key] = {n for n, _ in quantities(source)}
     for row in report["measurements"]:
         # A passage citation alone cannot disambiguate two methods on the same line.
+        values[row["id"]].update(n for n, _ in quantities(measurement_context(row)))
         values[row["passageId"]].difference_update(values[row["id"]])
     for where, text, link in rows:
         cited = set(link["evidence_ids"])

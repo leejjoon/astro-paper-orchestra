@@ -380,6 +380,24 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
         _, plan = await self.execute()
         self.assertIn("Velocity offset for Cross correlation = -2.40 km/s.", json.dumps(plan))
 
+    async def test_sample_and_uncertainty_follow_the_measurement(self):
+        self.t.artifacts["experimentalLog"] = (
+            b"| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |\n"
+            b"| Shift | Fixed | +7.30 | m/s | Target | 0.20 | standard error | provisional |"
+        )
+        bundle, plan = await self.execute()
+        results = plan["section_plan"][1]["subsections"][0]
+        self.assertEqual(
+            results["content_bullets"][0],
+            "Shift for Fixed = +7.30 m/s. Sample Target. Uncertainty 0.20 m/s "
+            "(standard error). Status provisional. Discuss residuals.pdf.",
+        )
+        passage, measurement, figure = results["claim_links"][0]["evidence_ids"]
+        self.assertEqual(bundle["evidence"][figure]["figure"], "residuals.pdf")
+        row = bundle["evidence"][measurement]
+        self.assertEqual(row["passageId"], passage)
+        self.assertEqual(row["convention"], "standard error")
+
     async def test_revised_result_replaces_value_and_link(self):
         ids = []
         for value in ("9", "3"):
