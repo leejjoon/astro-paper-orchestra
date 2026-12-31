@@ -8,6 +8,7 @@ import json
 import os
 import re
 from decimal import Decimal
+from itertools import chain
 from typing import Dict, Iterable, List, Set
 
 from utils.latex import CITATION, document_body
@@ -194,8 +195,8 @@ def source_values(texts: Iterable[str]) -> Set[float]:
     return values
 
 
-def check(tex: str, sources: Dict[str, str], *, detailed=False) -> List[Dict]:
-    known = SourceIndex(observations(sources))
+def check(tex: str, sources: Dict[str, str], *, detailed=False, measurements=()) -> List[Dict]:
+    known = SourceIndex(chain(observations(sources), measurements))
     body, offset_lines = document_body(tex)
     findings = []
     cited_lines = set()
@@ -254,7 +255,7 @@ def artifact_check(tex: str) -> List[Dict]:
     return hits
 
 
-def figure_pdf_text(figures_dir: str) -> str:
+def figure_pdf_text(figures_dir: str, *, include=None) -> str:
     """Text inside the figure PDFs (axis labels, annotations), via pdftotext if installed.
     The writer sees the figures, so numbers it reads off them count as sourced."""
     import glob
@@ -264,16 +265,21 @@ def figure_pdf_text(figures_dir: str) -> str:
         return ""
     out = []
     for path in sorted(glob.glob(os.path.join(figures_dir, "*.pdf"))):
+        if include is not None and os.path.basename(path) not in include:
+            continue
         r = subprocess.run(["pdftotext", "-q", path, "-"], capture_output=True, text=True)
         out.append(r.stdout)
     return "\n".join(out)
 
 
-def figure_captions(figures_info_path: str) -> str:
+def figure_captions(figures_info_path: str, *, include=None) -> str:
     """Captions plus each figure's optional 'verification' field (values for checking only)."""
     try:
         with open(figures_info_path) as f:
-            return "\n".join(x.get("caption", "") + "\n" + x.get("verification", "") for x in json.load(f))
+            return "\n".join(
+                x.get("caption", "") + "\n" + x.get("verification", "")
+                for x in json.load(f) if include is None or x.get("name") in include
+            )
     except (OSError, ValueError):
         return ""
 

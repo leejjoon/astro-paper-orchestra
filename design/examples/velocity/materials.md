@@ -98,7 +98,7 @@ No automatic questions. Check the source passages and their interpretation.
 
 ## Author figures
 
-    f-fba04f17c346  velocity.pdf  Velocity shifts in m/s for the target and comparison under fixed calibration and for the corrected target. Bars show standard errors. The superseded extraction is excluded.
+    f-985bc3313fd4  velocity.pdf  Velocity shifts in m/s for (a) the target and comparison under fixed calibration and (b) the corrected target. Bars show standard errors. The superseded extraction is excluded.
 
 
 ## Required references
