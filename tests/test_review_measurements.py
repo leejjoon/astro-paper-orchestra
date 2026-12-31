@@ -3,6 +3,7 @@
 import unittest
 
 from citations.bibliography import bib_identities
+from citations.evidence import annotate_verbatim
 from citations.manuscript import cite_occurrences
 from pipeline.draft_review import match_citations, review_measurements
 from utils.factcheck import check
@@ -18,9 +19,11 @@ class LiteratureMeasurements(unittest.TestCase):
 
     def review(self, text=TEXT, *, quote=STATEMENT, source="", allowed=None, **edits):
         claims = cite_occurrences(text)
+        evidence = {"quote": quote, "quote_ok": True, "node_id": "results"}
+        annotate_verbatim(evidence, quote.removesuffix(".") + ".")
         row = {
             **claims[0], "doc_id": "doi-10.1234_atlas", "verdict": "supported", "read": "full",
-            "evidence": [{"quote": quote, "quote_ok": True, "node_id": "results"}],
+            "evidence": [evidence],
             **edits,
         }
         citations = match_citations(claims, [row], self.identities, [], allowed=allowed)
@@ -32,6 +35,7 @@ class LiteratureMeasurements(unittest.TestCase):
 
     def test_verbatim_sentence_and_multiple_values(self):
         self.assertEqual(self.review(allowed={"Atlas": {}}), ([], ["134"]))
+        self.assertEqual(self.review(read="routed→full"), ([], ["134"]))
         quote = STATEMENT + " and 201 ppm in the outer ring."
         text = quote[:-1] + r" \citep{Atlas}."
         self.assertEqual(self.review(text, quote=quote), ([], ["134", "201"]))
@@ -41,6 +45,7 @@ class LiteratureMeasurements(unittest.TestCase):
         for edits in (
             {"allowed": {}}, {"read": "routed"}, {"doc_id": "another"}, {"paper_binding": "old"},
             {"numbers_not_in_paper": ["134"]}, {"verdict": "names_only"}, {"verdict": "partially_supported"},
+            {"evidence": [{"quote_ok": True, "quote": STATEMENT, "node_id": "results"}]},
             {"evidence": [{"quote_ok": False, "quote": STATEMENT, "node_id": "results"}]},
             {"quote": STATEMENT.replace("inner", "outer")}, {"quote": STATEMENT.replace("ppm", "percent")},
             {"quote": STATEMENT + " only in simulations."}, {"quote": "Contrary to the claim that " + STATEMENT},

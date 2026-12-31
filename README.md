@@ -205,7 +205,8 @@ reviews go into the workspace history. Run it again after edits.
   A matching quantity in a verified passage gives you a place to check
   the sample and attribution. The warning stays visible for paraphrases.
 - **Quoted literature values** lists otherwise missing numbers when a single
-  cited sentence matches a verified quote from a saved full read. Review the
+  cited sentence matches a complete sentence in the indexed paper and a
+  verified quote from a saved full read. Review the
   wording, attribution and sample before reuse. These entries have their own
   JSON list and count, `literature_measurements`, with links to the claim
   and evidence node. Standalone `factcheck` still reports the missing values.
@@ -229,6 +230,15 @@ those citations incomplete. If a key now refers to a different paper,
 review its author confirmation before rerunning `citecheck`.
 Use `citecheck --mode full --no-publish` to
 check the papers without publishing, then run `review-draft` again.
+
+The default `citecheck --mode auto` can use excerpts when a summary exists.
+Numerical warnings stay visible for excerpt-only verdicts. Both direct full
+reads and escalations from excerpts to a full read qualify for the stricter
+sentence check. If an existing report lacks that check, refresh it locally
+with `citecheck --report-only` against the indexed corpus, then rerun
+`review-draft`. A stale reading list must also be reviewed before a value
+can move out of the warning list.
+
 The [worked example](design/literature-claims.md#run-the-example-offline)
 starts with an author-approved selection and saved opening.
 

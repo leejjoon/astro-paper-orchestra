@@ -108,9 +108,23 @@ citation verdicts were generated.
 
 `review-draft` separates a missing value from numerical warnings only when
 the current citation resolves to a supported full read and the complete
-statement matches a verified quote. It compares the words and symbols in
-order, collapsing whitespace. It accepts the first sentence of a longer
-quote. The match must occupy one source line with one trailing citation
+statement matches a verified quote. At report creation or refresh,
+`citecheck` checks the quote against the original indexed node. It collapses
+whitespace and allows a missing final period in the quote. It requires
+complete sentences and preserves case, TeX commands, symbols and qualifiers.
+For example, `mJy` and `MJy` differ. Omitting “only in simulations” leaves a
+warning even when the more permissive citation check accepts the fragment.
+
+The evidence field `verbatim_sentence` records the first sentence of a
+matching quote. A saved `quote_ok` alone cannot clear a number. Refresh
+older reports with `citecheck --report-only` against the current corpus.
+This also removes stale matches after a paper is reindexed. The offline
+draft review uses the saved report and cannot detect subsequent changes to
+the indexed text. Direct full reads and `routed→full` escalations qualify.
+The default `auto` mode can produce excerpt-only `routed` verdicts, which
+leave the warning in place.
+
+The draft match must occupy one source line with one trailing citation
 and no citation notes. First-person wording, grouped citations, a paper
 outside a known selection and number hints keep the warning. A citation
 cannot clear a sign, unit, bound, method or uncertainty conflict.
@@ -126,15 +140,22 @@ line, number, citation key, claim ID and evidence node. It is separate
 from `measurements`. The Markdown report keeps both lists visible. A match
 establishes what the saved quote says. The author must still confirm
 ownership, permission and appropriate quotation or paraphrase. A missing
-reading list still appears under evidence gaps. Independent local and
+reading list still appears under evidence gaps. In a workspace without a
+library, saved evidence can still explain a value. An error verifying an
+existing selection blocks reclassification. Independent local and
 hosted numerical reports continue to use the author materials alone.
 
 ### Paired replay with saved verdicts
 
 The same 27 synthetic drafts and saved citation verdicts were scored twice
 using the unchanged `verification.sources` scorer at benchmark revision
-`d71681b`. The second pass used the numerical warnings remaining in the
-combined review. Both passes retained every saved citation decision.
+`d71681b`. The independent pass used the original standalone numerical
+output. The combined pass refreshed the sentence matches from the
+fingerprinted synthetic paper nodes. Both passes retained every saved
+full-read citation decision. The fixtures contain an idea and a log,
+without figures, author notes or reading-list policies. These results
+describe full reads on those inputs. Excerpt-only reports can retain
+more warnings.
 
 | Outcome | Independent checks | Combined review |
 | --- | ---: | ---: |

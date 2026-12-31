@@ -81,11 +81,13 @@ def _opening(work, path, allowed, changed, gaps):
 def _library(work, path, occurrences, gaps):
     from .research import selection
 
+    selection_failed = False
     try:
         allowed = selection(work)
     except (WorkspaceError, OSError, ValueError) as exc:
         gaps.append(f"Cannot verify the paper selection. {exc}")
         allowed = None
+        selection_failed = True
     else:
         if allowed is None:
             gaps.append("No reviewed reading list. Check permission to cite each paper.")
@@ -103,7 +105,7 @@ def _library(work, path, occurrences, gaps):
     identities = bib_identities(bib.read_text()) if bib.is_file() else {}
     selected = bib_identities(work.library_bib()) if allowed is not None else {}
     changed = changed_references(allowed or {}, identities, selected)
-    return allowed, identities, changed
+    return allowed, identities, changed, selection_failed
 
 
 def _saved_rows(path, gaps):
@@ -217,7 +219,7 @@ def _cited_statement(line, row, allowed):
     """Require one complete statement with a single trailing citation."""
     if allowed is not None and row["key"] not in allowed:
         return None
-    if row["verdict"] != "supported" or row.get("read") != "full":
+    if row["verdict"] != "supported" or row.get("read") not in ("full", "routed→full"):
         return None
     line = " ".join(line.split())
     citations = list(CITATION.finditer(line))
@@ -246,6 +248,8 @@ def _quoted_statement(statement, evidence):
     if len(statement.split()) < MIN_QUOTE_WORDS:
         return None
     for item in evidence:
+        if item.get("verbatim_sentence") != statement + ".":
+            continue
         quote = " ".join(item["quote"].split())
         if quote in (statement, statement + ".") or quote.startswith(statement + ". "):
             return item["node_id"]
@@ -287,7 +291,10 @@ def review_measurements(text, numbers, citations, *, allowed=None):
             row = rows[0]
             statement = _cited_statement(lines[item["line"] - 1], row, allowed)
             if statement:
-                evidence = [q for q in row["evidence"] if isinstance(q.get("quote"), str)]
+                evidence = [
+                    q for q in row["evidence"]
+                    if isinstance(q.get("quote"), str) and q.get("verbatim_sentence")
+                ]
                 if row["status"] == "supported" and (node := _quoted_statement(statement, evidence)):
                     literature.append({**finding, "claim_id": row["claim_id"], "node_id": node})
                     continue
@@ -432,14 +439,16 @@ def review(work, *, tex=None, sources=None, cite_report=None):
         require(report_path, "Supply an existing citecheck JSON report.")
     gaps = []
     occurrences = cite_occurrences(text, include_nocite=True)
-    allowed, identities, changed = _library(work, path, occurrences, gaps)
+    allowed, identities, changed, selection_failed = _library(work, path, occurrences, gaps)
     opening = _opening(work, path, allowed, changed, gaps)
     claims = list(filter(is_claim, occurrences))
     citations = match_citations(
         claims, _saved_rows(report_path, gaps) if claims else [], identities, gaps,
         allowed=allowed, changed=changed, author_notes=verification._author_checked(work) if claims else {},
     )
-    numbers, literature = review_measurements(text, numbers, citations, allowed=allowed)
+    # A workspace without a reading list may use saved evidence. A broken
+    # or stale selection cannot establish permission for any paper.
+    numbers, literature = review_measurements(text, numbers, citations, allowed={} if selection_failed else allowed)
     counts = Counter(row["status"] for row in citations)
     data = {
         "draft": draft,

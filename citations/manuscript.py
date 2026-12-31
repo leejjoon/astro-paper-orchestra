@@ -10,7 +10,7 @@ _ABBREV = re.compile(
 )
 
 
-def _sentences(text: str) -> list[tuple[int, int]]:
+def sentence_spans(text: str) -> list[tuple[int, int]]:
     """Sentence spans; avoids splitting after 'et al.', 'e.g.', 'Fig.' and the like."""
     # Keep a colon and the claim it introduces in the same citation target.
     spans, start = [], 0
@@ -38,7 +38,7 @@ def cite_occurrences(tex: str, *, include_nocite=False) -> list[dict]:
         pos = p_off + len(clean)
         clean = re.sub(r"(?m)^%\r?$", "", clean)
         flat = re.sub(r"\s+", " ", clean)
-        spans = _sentences(flat)
+        spans = sentence_spans(flat)
         section = _section_before(body[:p_off])
         for m in CITATION.finditer(clean):
             keys = [k.strip() for k in m.group(3).split(",") if k.strip()]

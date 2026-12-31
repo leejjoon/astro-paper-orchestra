@@ -71,7 +71,8 @@ def check_outlines(benchmarks):
 def review_values(files, report):
     from benchmarks.__main__ import fingerprint
 
-    from citations.bibliography import bib_identities
+    from citations.bibliography import bib_identities, corpus_doc_id
+    from citations.evidence import annotate_verbatim
     from citations.manuscript import cite_occurrences
     from pipeline.draft_review import match_citations, review_measurements
 
@@ -80,11 +81,21 @@ def review_values(files, report):
     sources = {key: files[key] for key in ("idea.md", "experimental_log.md")}
     text = files["draft.tex"]
     numbers = check(text, sources, detailed=True)
-    citations = match_citations(
-        cite_occurrences(text), report["citecheck"], bib_identities(files["references.bib"]), []
-    )
+    identities = bib_identities(files["references.bib"])
+    citations = match_citations(cite_occurrences(text), report["citecheck"], identities, [])
+    # Recreate the adapter's p1, p2, ... nodes for each synthetic paper.
+    # Refresh only the local quote comparison, leaving saved verdicts intact.
+    nodes = {
+        (corpus_doc_id(identities[key].bibcode), f"p{i}"): body
+        for key, sections in json.loads(files["papers.json"]).items()
+        for i, (_, body) in enumerate(sections, 1)
+    }
+    for row in citations:
+        row["evidence"] = [dict(q) for q in row["evidence"]]
+        for quote in row["evidence"]:
+            annotate_verbatim(quote, nodes.get((row["doc_id"], quote["node_id"])))
     warnings, literature = review_measurements(text, numbers, citations)
-    return numbers, warnings, literature
+    return check(text, sources), warnings, literature
 
 
 def check_synthesis(run, synthesis):
