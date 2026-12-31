@@ -9,7 +9,7 @@ from pathlib import Path
 from citations.bibliography import bib_identities, changed_references, corpus_doc_id
 from citations.corpus import PROMPT_VERSION
 from citations.evidence import GOOD, MIN_QUOTE_WORDS
-from citations.manuscript import cite_occurrences, is_claim
+from citations.manuscript import is_claim, parse_manuscript
 from citations.report import ORDER
 from utils.factcheck import observations
 from utils.latex import CITATION
@@ -430,7 +430,20 @@ def markdown(data):
     return "\n".join(lines).rstrip() + "\n"
 
 
-def review(work, *, tex=None, sources=None, cite_report=None):
+def _manuscript(title, blocks, citations):
+    """Export the reviewable text and matched evidence, excluding workspace and policy records."""
+    fields = ("claim_id", "key", "line", "doc_id", "title", "verdict", "explanation", "numbers_not_in_paper")
+    rows = []
+    for citation in citations:
+        row = {k: citation[k] for k in fields}
+        row["evidence"] = [
+            {k: q.get(k) for k in ("node_id", "quote", "section", "page")} for q in citation["evidence"]
+        ]
+        rows.append(row)
+    return {"format": "papertrail.manuscript.v1", "title": title, "blocks": blocks, "citations": rows}
+
+
+def review(work, *, tex=None, sources=None, cite_report=None, papertrail=False):
     draft, text, materials, numbers, artifacts = verification.numerical_review(work, tex, sources)
     path = Path(draft)
     stem = path.with_suffix("")
@@ -438,7 +451,7 @@ def review(work, *, tex=None, sources=None, cite_report=None):
     if cite_report:
         require(report_path, "Supply an existing citecheck JSON report.")
     gaps = []
-    occurrences = cite_occurrences(text, include_nocite=True)
+    occurrences, blocks = parse_manuscript(text)
     allowed, identities, changed, selection_failed = _library(work, path, occurrences, gaps)
     opening = _opening(work, path, allowed, changed, gaps)
     claims = list(filter(is_claim, occurrences))
@@ -470,8 +483,13 @@ def review(work, *, tex=None, sources=None, cite_report=None):
     }
     md = Path(f"{stem}_review.md")
     js = Path(f"{stem}_review.json")
-    work.backup("review-draft", [str(md), str(js)])
+    export = Path(f"{stem}_papertrail.json")
+    work.backup("review-draft", [str(md), str(js)] + ([str(export)] if papertrail else []))
     md.write_text(markdown(data), encoding="utf-8")
     js.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(_summary(data["counts"]))
     print(f"Review {md}\n       {js}")
+    if papertrail:
+        payload = _manuscript(path.stem, blocks, citations)
+        export.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Papertrail {export}")

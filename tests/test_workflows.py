@@ -104,6 +104,32 @@ class OfflineWorkflow(unittest.TestCase):
         path = self.work / "latex_writeup/raw_draft_paper_review.json"
         return json.loads(path.read_text()), path.with_suffix(".md").read_text()
 
+    def test_papertrail_manuscript(self):
+        tex = "Context.\n\n% private\n" + TEX + r" Again \citep[see]{A,B}. \nocite{C}"
+        draft, _ = self.review_inputs(tex)
+        export = draft.with_name("raw_draft_paper_papertrail.json")
+        self.review_output()
+        self.assertFalse(export.exists())
+        self.review_output("--papertrail")
+        data = json.loads(export.read_text())
+        self.assertEqual(data["format"], "papertrail.manuscript.v1")
+        self.assertEqual(data["blocks"][0], ["Context."])
+        self.assertNotIn("private", export.read_text())
+        self.assertNotIn("authors_note", export.read_text())
+        rows = data["citations"]
+        self.assertEqual([r["key"] for r in rows], ["A", "A", "B"])
+        self.assertEqual([p for p in data["blocks"][1] if isinstance(p, dict)],
+                         [{"claim_id": r["claim_id"]} for r in rows])
+        self.assertNotEqual(rows[0]["claim_id"], rows[1]["claim_id"])
+        self.assertEqual(rows[0]["doc_id"], DOC)
+        self.assertEqual(rows[0]["evidence"][0]["quote"], QUOTE)
+        self.assertFalse(rows[2]["evidence"])
+        draft.write_text(tex.replace("use", "saw"))
+        self.review_output("--papertrail")
+        changed = json.loads(export.read_text())["citations"][0]
+        self.assertEqual(changed["verdict"], "unchecked")
+        self.assertFalse(changed["evidence"])
+
     def test_review_combines_measurements_and_evidence_offline(self):
         text = "We measured 52 spectra. " + TEX + "\n" + r"More spectra \citep{A,B}."
         draft, report = self.review_inputs(text)

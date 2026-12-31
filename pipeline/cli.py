@@ -209,6 +209,7 @@ def parser():
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
     sp.add_argument("--sources", nargs="*", help="Extra numerical sources, as for factcheck.")
     sp.add_argument("--cite-report", help="Saved citecheck JSON (default: beside the draft).")
+    sp.add_argument("--papertrail", action="store_true", help="Export a local manuscript for Papertrail.")
 
     sp = add(
         "summaries", verification.summaries, "Claim-free summaries of the library papers (full read each)."
