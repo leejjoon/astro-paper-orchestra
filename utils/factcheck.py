@@ -21,7 +21,7 @@ _VELOCITY_UNIT = (
     r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
 )
 _VELOCITY = re.compile(r"(?<=\d)\s*" + _VELOCITY_UNIT)
-_OTHER_UNIT = r"(?:ppm|percent|[muµμ]?Jy|ms|s|[ck]?m)(?![\w/^⁻²³])|%"
+_OTHER_UNIT = r"(?:(?i:ppm|percent)|[muµμ]?Jy|ms|s|[ck]?m)(?![\w/^⁻²³])|%"
 _UNIT = re.compile(rf"[^\S\r\n]*([ck]?m/s(?![\w^⁻²³])|{_OTHER_UNIT})")
 _UNIT_CELL = re.compile(
     rf"(?<=\d)[ \t]*\|[ \t]*(?=(?:{_VELOCITY_UNIT}|{_OTHER_UNIT})[ \t]*(?:\||$))",
@@ -106,7 +106,10 @@ def _normalize_tex(text: str) -> str:
 def _unit(text, end):
     match = _UNIT.match(text, end)
     unit = match.group(1) if match else ""
-    unit = {"percent": "%", "µJy": "uJy", "μJy": "uJy"}.get(unit, unit)
+    if unit.lower() in ("percent", "ppm"):
+        unit = "%" if unit.lower() == "percent" else "ppm"
+    elif unit in ("µJy", "μJy"):
+        unit = "uJy"
     return unit, match.end() if match else end
 
 
@@ -122,11 +125,18 @@ _LIMIT = re.compile(r"(?:([<>≤≥])|\b(upper|lower) limit(?: of| is| was)?)\s*
 _METHOD = re.compile(r"\s+for\s+([\w -]{1,80}?)(?=[.,;]| and |$)", re.I)
 _CARD = re.compile(r"\bfor\s+([\w -]{1,80}?)\s*=\s*[+-]?\s*$", re.I)
 _ERROR = re.compile(r"\s*±\s*")
+_GROUP_END = re.compile(r"\s*\)")
+_LABEL_UNIT = re.compile(r"\s*\|?[^|]*\(([^()|]+)\)\s*\|")
 
 
 def _observations(text, source, line, original):
     cells = [cell.strip() for cell in original.strip().strip("|").split("|")]
     table = len(cells) == 4 and _NUM.fullmatch(cells[2].lstrip("+-−"))
+    # A two-cell row may supply the unit in its label, e.g. | RV (km/s) | ... |.
+    label = _LABEL_UNIT.match(text) if len(cells) == 2 else None
+    label_unit = ""
+    if label and _UNIT.fullmatch(label[1]):
+        label_unit, _ = _unit(label[1], 0)
     skip = 0
     for match in _NUM.finditer(text):
         pos, literal = match.start(), match.group()
@@ -137,10 +147,14 @@ def _observations(text, source, line, original):
         marker = _ERROR.match(text, end)
         if marker and (other := _NUM.match(text, marker.end())):
             error_unit, error_end = _unit(text, other.end())
+            if not error_unit and (close := _GROUP_END.match(text, other.end())):
+                error_unit, error_end = _unit(text, close.end())
             if not unit or not error_unit or unit == error_unit:
                 unit = unit or error_unit
                 error = Decimal(other.group().replace(",", ""))
                 end = skip = error_end
+        if not unit and label and pos >= label.end():
+            unit = label_unit
         scope = _METHOD.match(text, end)
         method = scope[1].strip() if scope else ""
         prefix = text[max(0, pos - 180):pos]

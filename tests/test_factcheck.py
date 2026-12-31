@@ -118,6 +118,8 @@ class NumericalChecks(unittest.TestCase):
 
     def test_percent_and_ppm(self):
         for source, draft in [
+            ("820 PPM", r"820\%"),
+            ("820 Percent", "820 PpM"),
             ("820 ppm", "820 percent"),
             ("4 percent", "4 ppm"),
             (r"820\%", "820 ppm"),
@@ -126,6 +128,24 @@ class NumericalChecks(unittest.TestCase):
             (finding,) = check(draft, {"log": source}, detailed=True)
             self.assertIn("Unit", finding["review"])
         self.assertEqual(check(r"4\%", {"log": "4 percent"}), [])
+        self.assertEqual(check(r"0.082\%", {"log": "820 PPM"}), [])
+
+    def test_uncertainties_with_grouped_or_implicit_units(self):
+        grouped = r"$(-2.40 \pm 0.08)$ km/s"
+        explicit = r"$-2.40 \pm 0.08$ km/s"
+        for source in ("-2.40 ± 0.08 km/s", "| RV (km/s) | -2.40 ± 0.08 |"):
+            with self.subTest(source=source):
+                log = {"log": source}
+                for draft in (grouped, explicit, r"$(-2400 \pm 80)$ m/s"):
+                    self.assertEqual(check(draft, log), [])
+                for draft, reason in ((grouped.replace("km/s", "m/s"), "Unit"),
+                                      (grouped.replace("0.08", "0.09"), "Uncertainty")):
+                    finding, = check(draft, log, detailed=True)
+                    self.assertIn(reason, finding["issue"])
+        for draft, source in ((explicit, "-2.40 ± 0.08"), ("-2.40 ± 0.08", explicit)):
+            self.assertEqual(check(draft, {"log": source}), [])
+            finding, = check(draft.replace("0.08", "0.09"), {"log": source}, detailed=True)
+            self.assertIn("Uncertainty", finding["issue"])
 
     def test_citations_are_review_leads_not_exemptions(self):
         draft = (

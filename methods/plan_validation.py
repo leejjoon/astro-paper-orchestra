@@ -15,8 +15,11 @@ SEARCH_TERM = re.compile(
     rf"21(?:\s*|-)cm(?=[\s-]+(?:{'|'.join(LINE_CONTEXTS)})\b))\b",
     re.IGNORECASE,
 )
-# A detection technique is a concept. A detection attributed to a target is
-# a result. These checks are conservative and cannot verify arbitrary prose.
+# A technique or observable can contain a result word. Require a complete
+# topic so the exception cannot authorize a claim about a specific target.
+TOPIC = re.compile(
+    r"(?:direct detection of (?:exo)?planets|observed scaling relations?)(?: through cutoff)?", re.I,
+)
 RESULT = re.compile(
     r"\b(?:we|our|this study|found|finds?|shows?|showed|shown|reveals?|revealed|"
     r"detect(?:s|ed)|detections?(?![\s-]+(?:limits?|methods?|thresholds?|completeness|"
@@ -35,7 +38,7 @@ def text_issue(text, *, search=False, cutoff=None):
             r"(?<![\w.+−-])" + re.escape(cutoff) + r"(?![\w+−-]|\.\d)", "cutoff", phrase
         )
     if search:
-        if RESULT.search(phrase):
+        if RESULT.search(phrase) and not TOPIC.fullmatch(phrase):
             return "unexpected_number" if re.search(r"\d", phrase) else "search_assertion"
         phrase = SEARCH_TERM.sub("term ", phrase)
     if any(c.isnumeric() for c in phrase):

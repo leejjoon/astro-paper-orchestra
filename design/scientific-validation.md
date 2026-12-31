@@ -13,6 +13,9 @@ requires neither a model nor a worker SDK.
 | Open question | Motivation, gap, limitation and body questions | Require question punctuation. Body questions have no evidence IDs. A question cannot supply a missing measurement. |
 
 For example, `2MASS source detection completeness` names a search concept.
+The complete topics “Direct detection of exoplanets” and “Observed scaling
+relations” can contain result words. This exception stops applying when
+the query attributes a result to a particular target.
 `The target shows 21 cm emission` asserts a result. A log with 21 records
 cannot support that result. Generated prose can no longer reuse a number
 simply because it occurs in the log. The exact configured cutoff is still
@@ -38,6 +41,10 @@ the value, scope and unit before conversion can help.
   Staged outlines retain the recorded notation and measurement ID.
 - A symmetric error must agree with the same observation after conversion.
   Another occurrence of the error magnitude elsewhere cannot replace it.
+  Units can follow a parenthesized measurement or appear in a two-cell
+  table label such as `RV (km/s)`. If either unit is missing, the checker
+  compares literal values and uncertainties without assuming a conversion.
+  The words ppm and percent are case-insensitive. Unit symbols retain case.
 - Upper and lower bounds are distinct from unqualified measurements.
   The checker now flags even a dropped bound on a negative value. It groups
   strict and inclusive inequalities by direction.

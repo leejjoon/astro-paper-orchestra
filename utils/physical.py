@@ -42,6 +42,12 @@ class Observation:
             return scaled(self.uncertainty, self.unit)
         return self.uncertainty
 
+    def same_uncertainty(self, other):
+        # Literal magnitude matches with incomplete units cannot be rescaled.
+        if not self.unit or not other.unit:
+            return self.uncertainty == other.uncertainty
+        return self.error_size() == other.error_size()
+
 
 class SourceIndex:
     """Match one complete observation. Never combine signs, methods or errors across rows."""
@@ -83,6 +89,6 @@ class SourceIndex:
         candidates = [obs for obs in candidates if obs.limit == draft.limit]
         if not candidates:
             return "Limit differs from supplied materials"
-        if not any(obs.error_size() == draft.error_size() for obs in candidates):
+        if not any(obs.same_uncertainty(draft) for obs in candidates):
             return "Uncertainty differs from supplied materials"
         return None

@@ -188,10 +188,12 @@ class StagedTests(unittest.IsolatedAsyncioTestCase):
                         await self.execute()
                     self.t.write_artifact_bytes.assert_not_awaited()
             reply["query_a"] = "2MASS source detection completeness"
+            reply["query_b"] = "Direct detection of exoplanets"
+            reply["query_c"] = "Observed scaling relations"
             self.t.generate.side_effect = [generation(body()), generation(reply)]
             _, outline = await self.execute()
             intro = outline["intro_related_work_plan"]["introduction_strategy"]
-            self.assertEqual(intro["search_directions"][0], reply["query_a"])
+            self.assertEqual(intro["search_directions"], [reply[k] for k in ("query_a", "query_b", "query_c")])
             self.t.write_artifact_bytes.reset_mock()
 
     async def test_search_term_at_start_cannot_hide_a_number_or_assert_a_result(self):

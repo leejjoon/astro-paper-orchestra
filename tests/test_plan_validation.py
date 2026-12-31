@@ -19,6 +19,15 @@ INVALID = (
 
 
 class PlanChecks(unittest.TestCase):
+    def test_search_concepts_do_not_authorize_result_claims(self):
+        for phrase in ("Direct detection of exoplanets", "Observed scaling relations"):
+            self.assertIsNone(text_issue(phrase, search=True))
+            self.assertIsNotNone(text_issue(phrase + " for 12 objects", search=True))
+        for claim in ("We observed scaling relations", "Direct detection of 21 cm emission",
+                      "Direct detection of exoplanets around the target",
+                      "Observed scaling relations show a trend", "Detection of exoplanets in our sample"):
+            self.assertIsNotNone(text_issue(claim, search=True))
+
     def test_search_phrases(self):
         for phrase in (*VALID, *INVALID):
             with self.subTest(phrase=phrase):
