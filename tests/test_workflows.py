@@ -85,7 +85,7 @@ class OfflineWorkflow(unittest.TestCase):
     def check_draft(self, tex=TEX, llm=model, **opts):
         return citecheck.run(tex, BIB, str(self.root), "test", str(self.cache), llm, **opts)
 
-    def review_inputs(self, tex, *, bib=BIB + "\n@article{B, doi={10.1234/other}}", **opts):
+    def review_inputs(self, tex, *, bib=BIB + "\n@article{B, doi={10.1234/other}}", llm=model, **opts):
         from citations import CitationChecker, Corpus
 
         self.init()
@@ -93,7 +93,7 @@ class OfflineWorkflow(unittest.TestCase):
         draft.write_text(tex)
         draft.with_name("references.bib").write_text(bib)
         with Corpus(self.root) as corpus:
-            checker = CitationChecker(corpus, model, "test", self.cache)
+            checker = CitationChecker(corpus, llm, "test", self.cache)
             result = checker.check(tex, draft.with_name("references.bib").read_text(), **opts)
         report = draft.with_name("raw_draft_paper_citecheck.md")
         result.write_report(report, tex_path=draft)
@@ -103,6 +103,74 @@ class OfflineWorkflow(unittest.TestCase):
         self.cli("review-draft", *args)
         path = self.work / "latex_writeup/raw_draft_paper_review.json"
         return json.loads(path.read_text()), path.with_suffix(".md").read_text()
+
+    def test_papertrail_manuscript(self):
+        tex = "Context.\n\n% private\n" + TEX + r" Again \citep[see]{A,B}. \nocite{C}"
+        draft, _ = self.review_inputs(tex)
+        export = draft.with_name("raw_draft_paper_papertrail.json")
+        self.review_output()
+        self.assertFalse(export.exists())
+        self.review_output("--papertrail")
+        data = json.loads(export.read_text())
+        self.assertEqual(data["format"], "papertrail.manuscript.v1")
+        self.assertEqual(data["blocks"][0], ["Context."])
+        self.assertNotIn("private", export.read_text())
+        self.assertNotIn("authors_note", export.read_text())
+        rows = data["citations"]
+        self.assertEqual([r["key"] for r in rows], ["A", "A", "B"])
+        self.assertEqual([p for p in data["blocks"][1] if isinstance(p, dict)],
+                         [{"claim_id": r["claim_id"]} for r in rows])
+        self.assertNotEqual(rows[0]["claim_id"], rows[1]["claim_id"])
+        self.assertEqual(rows[0]["doc_id"], DOC)
+        self.assertEqual(rows[0]["evidence"][0]["quote"], QUOTE)
+        self.assertFalse(rows[2]["evidence"])
+        draft.write_text(tex.replace("use", "saw"))
+        self.review_output("--papertrail")
+        changed = json.loads(export.read_text())["citations"][0]
+        self.assertEqual(changed["verdict"], "unchecked")
+        self.assertFalse(changed["evidence"])
+
+    def test_export_explains_missing_checks_and_omits_confirmation_notes(self):
+        note = "Private library correspondence"
+        draft, report = self.review_inputs(r"Atlas \citep{B}.", author_checked={"B": note})
+        (self.work / "citecheck_author_checked.json").write_text(json.dumps({"B": note}))
+        export = draft.with_name("raw_draft_paper_papertrail.json")
+        _, md = self.review_output("--papertrail")
+        self.assertIn(note, md)
+        self.assertNotIn(note, export.read_text())
+        self.assertEqual(json.loads(export.read_text())["citations"][0]["verdict"], "author_checked")
+        report.rename(report.with_suffix(".old"))
+        self.review_output("--papertrail")
+        row, = json.loads(export.read_text())["citations"]
+        self.assertEqual(row["verdict"], "unchecked")
+        self.assertIn("citecheck", row["explanation"])
+
+    def test_export_withholds_partial_or_normalized_only_quotes(self):
+        def normalized(prompt):
+            reply = model(prompt)
+            reply["results"][0]["evidence"][0]["quote"] = QUOTE.upper()
+            return reply
+
+        draft, report = self.review_inputs(TEX, llm=normalized)
+        data = json.loads(report.read_text())
+        row, = data["rows"]
+        self.assertTrue(row["evidence"][0]["quote_ok"])
+        for kind in ("normalized", "partial", "invalid node"):
+            with self.subTest(kind=kind):
+                row["explanation"] = "Original positive assessment"
+                if kind != "normalized":
+                    row["evidence"] = [
+                        {"node_id": "n", "quote_ok": True, "quote": QUOTE, "literal_quote": QUOTE},
+                        {"node_id": 123, "quote_ok": kind != "partial", "quote": QUOTE, "literal_quote": QUOTE},
+                    ]
+                report.write_text(json.dumps(data))
+                self.review_output("--papertrail")
+                export = draft.with_name("raw_draft_paper_papertrail.json")
+                result, = json.loads(export.read_text())["citations"]
+                self.assertEqual(result["verdict"], "unchecked")
+                self.assertFalse(result["evidence"])
+                self.assertIn("literal passage", result["explanation"])
+                self.assertNotIn(row["explanation"], export.read_text())
 
     def test_review_combines_measurements_and_evidence_offline(self):
         text = "We measured 52 spectra. " + TEX + "\n" + r"More spectra \citep{A,B}."

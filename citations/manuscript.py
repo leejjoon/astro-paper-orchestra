@@ -31,8 +31,14 @@ def is_claim(row):
 
 def cite_occurrences(tex: str, *, include_nocite=False) -> list[dict]:
     """Include bibliography-only directives for permission checks, never as evidence."""
+    out, _ = parse_manuscript(tex)
+    return out if include_nocite else list(filter(is_claim, out))
+
+
+def parse_manuscript(tex: str) -> tuple[list[dict], list[list]]:
+    """Produce inline references and occurrence IDs in the same pass, even for repeated keys."""
     body, line0 = document_body(tex, keep_comment_lines=True)
-    out, pos = [], 0
+    out, blocks, pos = [], [], 0
     for clean in re.split(r"\n\s*\n", body):
         p_off = body.find(clean, pos)
         pos = p_off + len(clean)
@@ -40,8 +46,13 @@ def cite_occurrences(tex: str, *, include_nocite=False) -> list[dict]:
         flat = re.sub(r"\s+", " ", clean)
         spans = sentence_spans(flat)
         section = _section_before(body[:p_off])
+        parts, cursor = [], 0
         for m in CITATION.finditer(clean):
+            parts.append(clean[cursor:m.start()])
+            cursor = m.end()
             keys = [k.strip() for k in m.group(3).split(",") if k.strip()]
+            if keys and m.group(2) and m.group(1).lower() != "nocite":
+                parts.append(m.group(2))
             line = line0 + body[:p_off].count("\n") + clean[: m.start()].count("\n") + 1
             marked = clean[: m.start()] + "⟦" + m.group(0) + "⟧" + clean[m.end() :]
             # the citing sentence (and the one before) in the whitespace-flattened paragraph
@@ -69,7 +80,12 @@ def cite_occurrences(tex: str, *, include_nocite=False) -> list[dict]:
                         "claim_id": hashlib.sha1(identity.encode()).hexdigest()[:16],
                     }
                 )
-    return out if include_nocite else list(filter(is_claim, out))
+                if is_claim(out[-1]):
+                    parts.append({"claim_id": out[-1]["claim_id"]})
+        parts.append(clean[cursor:])
+        if any(isinstance(p, dict) or p.strip() for p in parts):
+            blocks.append([p for p in parts if p])
+    return out, blocks
 
 
 def _section_before(text: str) -> str:
