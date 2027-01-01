@@ -30,7 +30,7 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
     factcheck   flag missing values and conflicts in signs or units
     citecheck   check every citation against the cited paper's full text (papertrail corpus)
     review-draft  review measurements, citations and missing evidence together offline
-    citefix     apply proposed citation fixes by id
+    citefix     apply selected fixes to a new draft and review it
     status      show what has been done and where the files are
 
 Examples:
@@ -49,7 +49,7 @@ Examples:
     python run_steps.py review-draft --workdir work/paper1
     python run_steps.py status --workdir work/paper1
 
-Every model step (outline, literature, plotting, write, refine, summaries, citecheck) writes
+Every model step (outline, literature, plotting, write, refine, summaries, citecheck, citefix) writes
 `<workdir>/logs/<time>_<step>.status.json`: status (running, ok, failed, aborted, crashed),
 timings, and the problems met (errors: a sub-step produced nothing, such as a review that got
 an HTTP error; warnings: a fallback was used). A step that recorded any error exits with code 3,
@@ -280,10 +280,12 @@ def parser():
         help="Propose a minimal edit for each flagged citation, re-checked with a full read.",
     )
 
-    sp = add("citefix", verification.citefix, "Apply proposed citation fixes by id.", model=False)
+    sp = add("citefix", verification.citefix, "Apply selected fixes to a new draft and review it.")
     sp.add_argument("--tex", help="Draft to edit (default: latest refined, else raw draft).")
     sp.add_argument("--report", help="citecheck JSON report with the proposals.")
     sp.add_argument("--apply", nargs="+", required=True, help="Fix ids to apply.")
+    sp.add_argument("--recheck", action="store_true", help="Recheck all citations with fresh full reads. May incur model charges.")
+    sp.add_argument("--corpus", help="Papertrail corpus for --recheck.")
 
     add("status", status, "Show progress.", model=False)
 

@@ -20,6 +20,9 @@ SCALES = {
 
 def scaled(value, unit):
     """Move the decimal point exactly without rounding to a float or a tolerance."""
+    if unit in ("K", "mag", "dex", "day"):
+        # Compare these symbols only to themselves. Magnitudes and dex are logarithmic.
+        return unit, value
     dimension, power = SCALES[unit]
     sign, digits, exponent = value.as_tuple()
     return dimension, Decimal((sign, digits, exponent + power))
@@ -38,6 +41,10 @@ class Observation:
     method: str
     limit: str
     uncertainty: Decimal | None
+    sample: str = ""
+    quantity: str = ""
+    convention: str = ""
+    status: str = ""
 
     def error_size(self):
         if self.unit and self.uncertainty is not None:
@@ -45,10 +52,22 @@ class Observation:
         return self.uncertainty
 
     def same_uncertainty(self, other):
+        # A bound quoted in prose need not repeat the log's estimation error.
+        if self.quantity and other.limit and not other.quantity and other.uncertainty is None:
+            return True
         # Literal magnitude matches with incomplete units cannot be rescaled.
         if not self.unit or not other.unit:
             return self.uncertainty == other.uncertainty
         return self.error_size() == other.error_size()
+
+    def same_precision(self, other):
+        # Only compare written precision in the same units. Conversion can
+        # produce integer trailing zeros with ambiguous significance.
+        if not self.unit or self.unit != other.unit:
+            return True
+        return self.magnitude.same_quantum(other.magnitude) and (
+            other.uncertainty is None or self.uncertainty.same_quantum(other.uncertainty)
+        )
 
 
 class SourceIndex:
@@ -81,8 +100,26 @@ class SourceIndex:
                     return "Sign differs from the unsigned uncertainty"
                 return "Uncertainty used as a standalone measurement"
             return ABSENT_VALUE
-        if draft.method and any(obs.method for obs in candidates):
-            candidates = [obs for obs in candidates if obs.method.casefold() == draft.method.casefold()]
+        # A tick label, caption or panel point cannot override a fully
+        # attributed record in the log for the same measurement.
+        records = [obs for obs in candidates if obs.quantity] or [obs for obs in candidates if obs.sample]
+        if records and draft.quantity:
+            candidates = records
+            for field in ("quantity", "sample", "method", "convention", "status"):
+                expected = getattr(draft, field)
+                if not expected or not any(getattr(obs, field) for obs in candidates):
+                    continue
+                candidates = [
+                    obs for obs in candidates
+                    if getattr(obs, field).replace("−", "-").casefold() == expected.replace("−", "-").casefold()
+                ]
+                if not candidates:
+                    return f"{field.capitalize()} differs from supplied measurement records"
+        elif draft.method and any(obs.method or obs.sample for obs in candidates):
+            candidates = [
+                obs for obs in candidates
+                if draft.method.casefold() in (obs.method.casefold(), obs.sample.casefold())
+            ]
             if not candidates:
                 return "Method or sample differs from supplied materials"
         candidates = [obs for obs in candidates if obs.negative == draft.negative]
@@ -91,6 +128,9 @@ class SourceIndex:
         candidates = [obs for obs in candidates if obs.limit == draft.limit]
         if not candidates:
             return "Limit differs from supplied materials"
-        if not any(obs.same_uncertainty(draft) for obs in candidates):
+        candidates = [obs for obs in candidates if obs.same_uncertainty(draft)]
+        if not candidates:
             return "Uncertainty differs from supplied materials"
+        if not any(obs.same_precision(draft) for obs in candidates):
+            return "Precision differs from supplied materials"
         return None

@@ -279,7 +279,18 @@ starts with an author-approved selection and saved opening.
 values, sign changes and conflicts between known units (m/s, cm/s, km/s,
 ppm and percent). It recognizes adjacent value and unit cells in Markdown
 source tables and common LaTeX spellings such as `$-$7.3 km s$^{-1}$`.
-It keeps findings on lines with citations visible for
+It checks the decimal place of the value and symmetric uncertainty in
+the same recognized unit. For example, shortening `+7.30` to `+7.3`
+raises a precision warning. Exact unit conversions are compared numerically.
+The checker also compares K, mag, dex and days in their own units. For
+unrecognized units, check the sample, method and precision manually.
+For the [velocity example](design/examples/velocity), it checks the generated
+Results sentences and table against individual log rows, including sample,
+method, uncertainty convention and status. Plot inputs supply sample and
+uncertainty convention when those records are the available evidence.
+See the [paired tests and limits](design/scientific-validation.md#paired-manuscript-checks-for-10).
+
+The checker keeps findings on lines with citations visible for
 review. Check who measured each value and use `citecheck` for claims about
 other papers. A matching value can still refer to a different sample.
 
@@ -324,10 +335,21 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
   Use `review-draft --cite-report PATH` or `citefix --report PATH` to select
   that JSON file. Run a complete check again to include the cached results.
 - `--propose-fixes` drafts a minimal edit for each flagged citation and re-checks it with a full
-  read. `citefix --apply` applies the ones you choose. Unapplied proposals survive later runs.
-  Read each one before applying it: the re-check asks whether the cited paper supports the new
-  sentence, not whether the sentence is still true of this work (in trials, 11 of 13 were right, and the 2
-  wrong ones changed the method's description).
+  read. Check that the proposed sentence still describes your work accurately.
+  In earlier trials two of thirteen edits changed the method's description.
+- `citefix --apply ID1 ID2` saves your selections in a new sibling file named
+  `<draft>_corrected.tex` (then `_corrected_2.tex`, etc.). It preserves the input
+  draft and proposal report. Each selected passage must occur exactly once in
+  the original. Overlapping edits stop the operation before it creates a file.
+  Use `--tex PATH` to select the corrected draft in later commands.
+- By default, `citefix` reruns the offline draft review. It reuses only current
+  citation evidence. Changed claims and citations shifted by earlier edits
+  can appear as unchecked because the review uses exact source positions.
+  For full-text review,
+  add `--recheck` and, if needed, `--corpus PATH`. This runs `citecheck` in full
+  mode on the entire corrected draft, bypasses cached verdicts and may incur
+  model charges. It saves reports locally and skips Papertrail publication.
+  If the full read fails, the new draft still gets an offline review.
 - Papers with no full text that the authors vouch for go in
   `<workdir>/citecheck_author_checked.json` (`{key: note}`).
 - The report also lists "Numbers not in the cited paper": numbers in the clause around a citation

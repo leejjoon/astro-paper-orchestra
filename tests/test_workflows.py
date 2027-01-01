@@ -298,6 +298,31 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertFalse(data["literature_measurements"])
         self.assertIn("Matching quantity in A · n", md)
 
+    def test_author_result_attributed_to_a_paper(self):
+        def verdicts(prompt):
+            result = model(prompt)
+            # A deliberately overconfident model accepts the misattribution.
+            # Give the unrelated last claim a negative verdict.
+            result["results"][-1]["verdict"] = "not_supported"
+            return result
+
+        self.review_inputs(
+            "We measured +7.30 m/s. " + TEX + "\n\n"
+            r"The atlas measured +7.30 m/s \citep{A}." + "\n\n"
+            r"The other atlas measured +7.30 m/s \citep{B}." + "\n\n"
+            r"The atlas covered the infrared \citep{A}.",
+            llm=verdicts, mode="full",
+        )
+        (self.work / "raw_materials/experimental_log.md").write_text("Velocity +7.30 m/s")
+        data, _ = self.review_output()
+        self.assertFalse(data["measurements"])
+        good, misattributed, missing, unsupported = data["citations"]
+        self.assertEqual(good["status"], "supported")
+        self.assertEqual(misattributed["status"], "review")
+        self.assertEqual(misattributed["numbers_not_in_paper"], ["7.30"])
+        self.assertEqual((missing["verdict"], missing["status"]), ("no_fulltext", "incomplete"))
+        self.assertEqual((unsupported["verdict"], unsupported["status"]), ("not_supported", "review"))
+
     def test_review_separates_paper_hints_and_missing_quotes(self):
         _, report = self.review_inputs(r"The atlas has 42 spectra \citep{A}.")
         data, md = self.review_output()
@@ -707,12 +732,48 @@ class OfflineWorkflow(unittest.TestCase):
         report = latex / "raw_draft_paper_citecheck.json"
         data = json.loads(report.read_text())
         self.assertEqual(data["rows"][0]["verdict"], "supported")
-        data["fixes"] = [{"id": "fix", "line": 1, "key": "A", "old": TEX, "new": "Revised."}]
+        data["fixes"] = [
+            {"id": "fix", "old": "We use", "new": "We analyze"},
+            {"id": "skip", "old": "visible", "new": "other"},
+        ]
         report.write_text(json.dumps(data))
+        saved = report.read_bytes()
         self.cli("citefix", "--apply", "fix")
-        self.assertEqual(draft.read_text(), "Revised.")
-        (backup,) = (self.work / "history").glob("citefix_*/latex_writeup/raw_draft_paper.tex")
-        self.assertEqual(backup.read_text(), TEX)
+        corrected = latex / "raw_draft_paper_corrected.tex"
+        self.assertEqual(corrected.read_text(), TEX.replace("We use", "We analyze"))
+        pending = json.loads((latex / "raw_draft_paper_corrected_review.json").read_text())
+        self.assertEqual(pending["citations"][0]["verdict"], "unchecked")
+        # A proposal can already have populated the full-read cache for the
+        # revised sentence. Explicit rechecking must ask again after selection.
+        with patch("utils.llm_backend_utils.call_llm_with_text_prompt", side_effect=mock_llm):
+            self.assertEqual(main([
+                "citecheck", "--workdir", str(self.work), "--tex", str(corrected),
+                "--corpus", str(self.root), "--mode", "full", "--no-publish",
+            ]), 0)
+        with (
+            patch("utils.llm_backend_utils.call_llm_with_text_prompt", side_effect=mock_llm) as llm,
+            patch("pipeline.verification.publish_results") as publish,
+        ):
+            status = main(["citefix", "--workdir", str(self.work), "--apply", "fix",
+                           "--recheck", "--corpus", str(self.root)])
+            self.assertEqual(status, 0)
+            llm.assert_called_once()
+            self.assertIn("We analyze", llm.call_args.args[0])
+            publish.assert_not_called()
+        reviewed = json.loads((latex / "raw_draft_paper_corrected_2_review.json").read_text())
+        self.assertEqual(reviewed["citations"][0]["status"], "supported")
+        self.assertEqual(corrected.read_text(), TEX.replace("We use", "We analyze"))
+        self.assertEqual(report.read_bytes(), saved)
+        self.assertEqual(draft.read_text(), TEX)
+        previous = latex / "raw_draft_paper_corrected_3_partial_citecheck.json"
+        previous.write_text("{}")
+        with patch("pipeline.verification.citecheck", side_effect=RuntimeError("read failed")):
+            with self.assertRaisesRegex(RuntimeError, "read failed"):
+                main(["citefix", "--workdir", str(self.work), "--apply", "fix",
+                      "--recheck", "--corpus", str(self.root)])
+        fallback = json.loads((latex / "raw_draft_paper_corrected_4_review.json").read_text())
+        self.assertEqual(fallback["citations"][0]["verdict"], "unchecked")
+        self.assertEqual(previous.read_text(), "{}")
 
     def test_fulltexts_retry_failed_normalized_arxiv_doi(self):
         from methods.literature_inputs import identifier

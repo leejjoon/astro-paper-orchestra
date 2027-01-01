@@ -75,7 +75,9 @@ def panel_observations(panel, source):
             magnitude=Decimal(value).copy_abs(),
             negative=value.startswith("-"),
             unit=panel["unit"],
-            method=point["sample"],
+            method="",
+            sample=point["sample"],
+            convention=panel["convention"],
             limit="",
             uncertainty=Decimal(point["uncertainty"]),
         )

@@ -176,6 +176,89 @@ class NumericalChecks(unittest.TestCase):
                     (finding,) = findings
                     self.assertTrue(finding["issue"].startswith(reason), finding)
 
+    def test_numeric_sample_names_are_labels_only_in_the_measurement_layout(self):
+        from pipeline.manuscript import measurement_table
+
+        log = {"log": (
+            "| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |\n"
+            "| Shift | Fit | -3.40 | m/s | Star 42 | 0.01 | standard error | current |"
+        )}
+        row = {
+            "id": "x", "quantity": "Shift", "method": "Fit", "value": "-3.40", "unit": "m/s",
+            "sample": "Star 42", "uncertainty": "0.01", "convention": "standard error", "status": "current",
+        }
+        text = "\n".join(measurement_table([row], 1))
+        self.assertEqual(check(text, log), [])
+        for label in ("Star−42", "Star~42", "A&B_42", "95% sample", "Star^42", "Star $42"):
+            with self.subTest(label=label):
+                labeled = "\n".join(measurement_table([{**row, "sample": label}], 1))
+                self.assertEqual(check(labeled, {"log": log["log"].replace("Star 42", label)}), [])
+                self.assertEqual(len(check(labeled, log)), 2)
+        extra = r"1 & 2 & 3 & $-3.40 \pm 0.01$ m/s & 42 & 5 \\"
+        finding, = check(text + "\n" + extra, log, detailed=True)
+        self.assertEqual(finding["number"], "42")
+
+    def test_basic_log_method_survives_a_panel_at_the_same_value(self):
+        from pipeline.figure_sources import panel_observations
+        from pipeline.manuscript import measurement_table
+
+        log = {"log": "| Shift | Fit | +7.30 | m/s |"}
+        panel = {"unit": "m/s", "convention": "standard error",
+                 "points": [{"value": "+7.30", "uncertainty": "0.20", "sample": "Target"}]}
+        points = list(panel_observations(panel, "plot"))
+        row = {"id": "x", "quantity": "Shift", "method": "Fit", "value": "+7.30", "unit": "m/s"}
+        draft = "\n".join(measurement_table([row], 1))
+        self.assertEqual(check(draft, log, measurements=points), [])
+        finding, = check(draft.replace("Fit", "Other"), log, measurements=points, detailed=True)
+        self.assertIn("Method", finding["issue"])
+
+    def test_extended_measurement_units_and_method_labels(self):
+        from pipeline.manuscript import measurement_table
+
+        for unit in ("K", "mag", "dex", "days", "m s^-1"):
+            with self.subTest(unit=unit):
+                log = {"log": (
+                    "| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |\n"
+                    f"| B−V | Lomb–Scargle | 7.30 | {unit} | Star | 0.01 | standard error | current |"
+                )}
+                row = {
+                    "id": "x", "quantity": "B−V", "method": "Lomb–Scargle", "value": "7.30", "unit": unit,
+                    "sample": "Star", "uncertainty": "0.01", "convention": "standard error", "status": "current",
+                }
+                draft = "\n".join(measurement_table([row], 1))
+                self.assertEqual(check(draft, log), [])
+                for old, new, kind in (("Lomb–Scargle", "Fit", "Method"), ("7.30", "7.3", "Precision")):
+                    findings = check(draft.replace(old, new), log, detailed=True)
+                    self.assertEqual([f["issue"].split()[0] for f in findings], [kind, kind])
+
+    def test_prose_limit_from_extended_log(self):
+        log = {"log": (
+            "| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |\n"
+            "| Depth upper limit | Fit | 820 | ppm | Star | 20 | standard error | current |"
+        )}
+        self.assertEqual(check("The upper limit is 820 ppm.", log), [])
+        for draft, reason in (("Depth was 820 ppm.", "Limit"), ("<820.0 ppm", "Precision"),
+                              ("<820 ± 10 ppm", "Uncertainty")):
+            finding, = check(draft, log, detailed=True)
+            self.assertIn(reason, finding["issue"])
+
+    def test_figure_sample_is_independent_of_calibration(self):
+        from pipeline.figure_sources import panel_observations
+
+        panel = {"unit": "m/s", "convention": "standard error",
+                 "points": [{"value": "+7.30", "uncertainty": "0.20", "sample": "Target"}]}
+        points = list(panel_observations(panel, "plot"))
+        draft = ("For Target, the Fixed calibration estimate of Velocity shift was "
+                 r"$+7.30 \pm 0.20$ m/s (standard error, provisional).")
+        self.assertEqual(check(draft, {}, measurements=points), [])
+        for old, new, reason in (
+            ("Target", "Comparison", "Sample"),
+            ("standard error", "standard deviation", "Convention"),
+            ("7.30", "7.3", "Precision"),
+        ):
+            finding, = check(draft.replace(old, new), {}, measurements=points, detailed=True)
+            self.assertTrue(finding["issue"].startswith(reason), finding)
+
     def test_measurement_provenance_and_precision(self):
         from utils.factcheck import observations
 
