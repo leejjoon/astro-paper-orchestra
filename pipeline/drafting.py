@@ -306,6 +306,7 @@ def write(work: Workspace, *, model=None, paper_notes=False, corpus=None, from_o
         else:
             from methods.agents.section_writing_agent import SectionWritingAgent
 
+            manuscript.check_writer_figures(work)
             notes = None
             if paper_notes or cfg.get("writer_paper_notes"):
                 notes = _writer_paper_notes(work, corpus)

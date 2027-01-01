@@ -158,6 +158,25 @@ class WritingTests(unittest.TestCase):
             with self.assertRaisesRegex(WorkspaceError, "Opening changed"):
                 manuscript.protect_template(original, original.replace(phrase, "Replacement."))
 
+    def test_grouped_references_and_bibliography_indentation(self):
+        bibliography = r"    \bibliography{references}"
+        manuscript.protect_template(bibliography, bibliography.strip())
+        self.fixed()
+        text = (
+            self.assemble()
+            .replace(r"See Figure~\ref{fig:velocity}.", "")
+            .replace(r"\ref{tab:measurements-3}", r"\Cref{tab:measurements-3, fig:velocity}")
+        )
+        manuscript.check_floats(self.work, text)
+        with self.assertRaisesRegex(WorkspaceError, "unresolved reference fig:other"):
+            manuscript.check_floats(self.work, text.replace(", fig:velocity", ", fig:other"))
+
+    def test_scientific_notation_preserves_sign_and_precision(self):
+        row = {"value": "-2.40E-5", "uncertainty": "3e-6", "unit": "Jy"}
+        self.assertEqual(
+            manuscript.estimate_tex(row), r"$-2.40\times 10^{-5} \pm 3\times 10^{-6}$ Jy"
+        )
+
     def test_missing_engine_keeps_editable_tex_and_retires_old_pdf(self):
         self.fixed()
         pdf = self.draft.with_suffix(".pdf")
@@ -169,6 +188,55 @@ class WritingTests(unittest.TestCase):
         self.assertFalse(pdf.exists())
         self.assertFalse(self.work.load_state()["write"]["compiled"])
         self.assertIn("Install TeX Live", self.draft.with_suffix(".build.log").read_text())
+
+    def test_legacy_citations_require_both_map_and_bib(self):
+        root = Path(self.work.root)
+        raw = root / "legacy-input"
+        raw.mkdir()
+        for name in ("idea.md", "experimental_log.md"):
+            shutil.copy(VELOCITY / "raw_materials" / name, raw)
+        work = Workspace(root / "legacy")
+        drafting.init(work, materials=raw)
+        shutil.copy(VELOCITY / "outline.json", work.outline)
+        Path(work.lit_dir).mkdir()
+        Path(work.citation_map).write_text('{"Listed": {}}')
+        Path(work.latex, "references.bib").write_text("@book{Other, title={Unlisted}}")
+        for key in ("Other", "Listed"):
+            text = Path(work.template).read_text().replace("Results here.", rf"See \cite{{{key}}}.")
+            with (
+                self.subTest(key=key),
+                patch(WRITER, return_value={"parsed_response": text}),
+                self.assertRaisesRegex(WorkspaceError, key),
+            ):
+                drafting.write(work)
+        self.assertFalse(Path(work.draft).exists())
+
+    def test_missing_plot_caption_stops_before_model_call(self):
+        self.fixed()
+        figures.save_figures_info(
+            self.work, [{"source": "plotting_agent", "name": "velocity.pdf", "caption": ""}]
+        )
+        with patch(WRITER) as writer, self.assertRaisesRegex(WorkspaceError, "Supply a caption"):
+            drafting.write(self.work)
+        writer.assert_not_called()
+
+    @unittest.skipUnless(TEX, "requires pdfLaTeX and BibTeX")
+    def test_model_output_with_plain_plot_caption_builds(self):
+        self.fixed()
+        text = self.assemble()
+        caption = "Target & comparison at 50% scale."
+        original = figures.load_figures_info(self.work)[0]["caption"]
+        figures.save_figures_info(
+            self.work, [{"source": "plotting_agent", "name": "velocity.pdf", "caption": caption}]
+        )
+        candidate = text.replace(original, r"Target \& comparison at 50\% scale.")
+        with patch(WRITER, return_value={"parsed_response": candidate}) as writer:
+            self.assertEqual(main(["write", "--workdir", self.work.root]), 0)
+        self.assertIn(caption, writer.call_args.kwargs["prompt"])
+        self.assertTrue(self.work.load_state()["write"]["compiled"])
+        self.assertTrue(self.draft.with_suffix(".pdf").is_file())
+        with self.assertRaisesRegex(WorkspaceError, "caption missing or different"):
+            manuscript.check_floats(self.work, candidate.replace("50", "55"))
 
     @unittest.skipUnless(TEX, "requires pdfLaTeX and BibTeX")
     def test_real_build_rejects_stale_label_and_checks_bibtex(self):

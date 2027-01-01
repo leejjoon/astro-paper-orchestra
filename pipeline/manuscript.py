@@ -13,7 +13,7 @@ from methods.outline_review import DISCOVERY, reviewable_sections
 from utils import step_problems
 from utils.latex import document_body
 
-from .figure_review import CAPTION, LABEL, REFERENCE, inspect_tex
+from .figure_review import CAPTION, LABEL, inspect_tex, references
 from .figures import review_inputs
 from .research import read_json
 from .review import _sources, source_inventory
@@ -46,7 +46,7 @@ def protect_template(template, draft):
         or template.split(begin)[0].strip() != draft.split(begin)[0].strip()
     ):
         raise WorkspaceError("Restore the chosen template preamble in the writer output.")
-    bibliography = re.compile(r"(?m)^[ \t]*\\bibliography(?:style)?\s*\{[^{}]*\}")
+    bibliography = re.compile(r"(?m)^[ \t]*\\(bibliography(?:style)?)\s*\{([^{}]*)\}")
     if bibliography.findall(template) != bibliography.findall(draft):
         raise WorkspaceError("Restore the chosen bibliography and style in the writer output.")
     for title in ("introduction", "related work"):
@@ -56,15 +56,26 @@ def protect_template(template, draft):
             raise WorkspaceError(f"Opening changed in {title.title()}. Restore the author text.")
 
 
+def estimate_tex(row):
+    """Typeset the supplied precision and exponent without numeric conversion."""
+
+    def number(value):
+        return re.sub(r"[eE]([+-]?\d+)$", r"\\times 10^{\1}", plain(value))
+
+    value = number(row["value"])
+    if "uncertainty" in row:
+        value += r" \pm " + number(row["uncertainty"])
+    return f"${value}$ " + plain(row["unit"])
+
+
 def measurement_table(rows, index):
     label = f"tab:measurements-{index}"
     lines = []
     for row in rows:
         if "sample" in row:
-            estimate = plain(row["value"]) + r" \pm " + plain(row["uncertainty"])
             lines.append(
                 f"For {plain(row['sample'])}, the {plain(row['method'])} estimate of "
-                f"{plain(row['quantity'])} was ${estimate}$ {plain(row['unit'])} "
+                f"{plain(row['quantity'])} was {estimate_tex(row)} "
                 f"({plain(row['convention'])}, {plain(row['status'])})."
             )
     lines += [
@@ -79,13 +90,10 @@ def measurement_table(rows, index):
         r"\hline",
     ]
     for row in rows:
-        estimate = plain(row["value"])
-        if "uncertainty" in row:
-            estimate += r" \pm " + plain(row["uncertainty"])
         fields = [
             plain(row.get(k, "")) for k in ("quantity", "sample", "method", "convention", "status")
         ]
-        fields.insert(3, f"${estimate}$ " + plain(row["unit"]))
+        fields.insert(3, estimate_tex(row))
         lines.extend(["% " + row["id"], " & ".join(fields) + r" \\"])
     return lines + [r"\hline", r"\end{tabular}", r"\end{table}"]
 
@@ -220,6 +228,15 @@ def writer_inputs(work, template):
     return plan, records
 
 
+def check_writer_figures(work):
+    """Do not send missing, uncaptioned or stale images to a model."""
+    for entry, _, warnings in review_inputs(work, Path(work.figures)):
+        if not entry.get("caption", "").strip():
+            warnings.append("Supply a caption with add-figure or remove the plot.")
+        if warnings:
+            raise WorkspaceError(f"Check {entry['name']} before writing. " + " ".join(warnings))
+
+
 def check_floats(work, draft):
     issues, items = [], {}
     for entry, panels, warnings in review_inputs(work, Path(work.figures)):
@@ -240,7 +257,7 @@ def check_floats(work, draft):
             for warning in ref["issues"]:
                 step_problems.warning("write: figures", f"{name} L{ref['line']}. {warning}")
     body, _ = document_body(draft)
-    refs = {match[1] for match in REFERENCE.finditer(body)}
+    refs = {label for label, _ in references(body)}
     for table in TABLE.finditer(body):
         label = LABEL.search(table[2])
         caption = CAPTION.search(table[2])

@@ -66,7 +66,7 @@ CRITICAL INSTRUCTIONS:
    - If the paper is 2-column format, try displaying figures in single-column mode (\\begin{figure}`) unless they are very wide.
    - Ensure that all figures are correctly referenced in the text. 
    - Make sure all figures appears before the Conclusion section, unless it's placed in an Appendix.
-   - Preserve the registered captions exactly.
+   - Preserve registered caption wording. Escape literal LaTeX special characters in plain text (e.g. 50\\%).
    - Don't include "Figure x" in the caption text, the LaTeX template will handle the figure numbering.
 
 6. Style:
