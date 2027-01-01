@@ -229,7 +229,11 @@ To read the draft alongside the cited papers, run
 Open `<draft>_papertrail.json` in **Verify citations → Manuscript** in Papertrail
 using the corpus from `citecheck`. Each citation has its own explanation and
 links to the passages with verified quotations. Unmatched claims remain visible.
-The export contains draft text and quotations. It stays local until you share it.
+The export includes manuscript text, explanations and literal excerpts. It stays
+local until you share it. Inspect the file for private draft text before sharing.
+Author confirmation notes stay in the local review. If a quotation matched only
+after normalization, or a saved check lacks literal evidence, the export marks
+the claim unchecked. Refresh older reports with `citecheck --report-only`.
 Regenerate it after changing the draft or bibliography. **Save review** in
 Papertrail downloads a separate copy with the reviewer's decisions and notes.
 

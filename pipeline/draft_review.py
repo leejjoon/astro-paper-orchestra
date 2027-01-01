@@ -142,6 +142,7 @@ def _apply_verdict(result, item, rows, author_notes):
         return
     verdict = row.get("verdict")
     if verdict not in ORDER:
+        result["explanation"] = "Unrecognized citation verdict. Rerun citecheck."
         return
     if verdict == "author_checked":
         note = author_notes.get(item["key"])
@@ -183,15 +184,17 @@ def match_citations(occurrences, saved_rows, identities, gaps, *, allowed=None, 
             "title": entry.get("title"),
             "authors_note": entry.get("authors_note"),
             "verdict": "unchecked",
-            "explanation": "",
+            "explanation": "No current citation report for this claim. Run citecheck.",
             "evidence": [],
             "numbers_not_in_paper": [],
         }
         rows = saved.get(item["claim_id"], [])
         if not identity:
             gaps.append(f"Line {item['line']} · {key} is missing or duplicated in references.bib.")
+            result["explanation"] = "Missing or duplicate bibliography entry."
         elif key in changed:
             gaps.append(f"Line {item['line']} · {key} differs from the approved bibliography.")
+            result["explanation"] = "The bibliography differs from the approved paper."
         elif len(rows) > 1:
             result["explanation"] = "Multiple saved verdicts have this claim ID."
         elif rows and "paper_binding" in rows[0] and rows[0]["paper_binding"] != identity.binding:
@@ -430,15 +433,46 @@ def markdown(data):
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _reader_id(value):
+    return (isinstance(value, str) and value.strip() and value not in (".", "..")
+            and not re.search(r"[\\/\x00-\x1f]", value))
+
+
+def _export_quote(q):
+    """Papertrail needs a literal passage, not just a normalized quote match."""
+    node, quote = q.get("node_id"), q.get("quote")
+    if not _reader_id(node) or not isinstance(quote, str):
+        return None
+    literal = " ".join(quote.split())
+    if not literal or literal != q.get("literal_quote", q.get("verbatim_sentence")):
+        return None
+    result = {"node_id": node, "quote": literal}
+    if isinstance(q.get("section"), str):
+        result["section"] = q["section"]
+    if type(q.get("page")) is int and q["page"] > 0:
+        result["page"] = q["page"]
+    return result
+
+
 def _manuscript(title, blocks, citations):
     """Export the reviewable text and matched evidence, excluding workspace and policy records."""
     fields = ("claim_id", "key", "line", "doc_id", "title", "verdict", "explanation", "numbers_not_in_paper")
     rows = []
     for citation in citations:
         row = {k: citation[k] for k in fields}
-        row["evidence"] = [
-            {k: q.get(k) for k in ("node_id", "quote", "section", "page")} for q in citation["evidence"]
-        ]
+        if not _reader_id(row["doc_id"]):
+            row["doc_id"] = None
+        evidence = [_export_quote(q) for q in citation["evidence"]]
+        row["evidence"] = []
+        if row["verdict"] == "author_checked":
+            # The local explanation includes the author's private confirmation note.
+            row["explanation"] = "Confirmed by the author without a full-text check."
+        elif row["verdict"] == "quote_not_found" or None in evidence or (evidence and not row["doc_id"]):
+            row.update(verdict="unchecked", explanation="Could not verify every literal passage. Rerun citecheck.")
+        else:
+            row["evidence"] = evidence
+            if not row["explanation"].strip():
+                row["explanation"] = "The saved check supplied no explanation. Review this claim."
         rows.append(row)
     return {"format": "papertrail.manuscript.v1", "title": title, "blocks": blocks, "citations": rows}
 

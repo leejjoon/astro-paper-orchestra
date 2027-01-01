@@ -143,7 +143,8 @@ def flag_numbers(rows: list[dict], corpus: Corpus) -> int:
 
 
 def annotate_verbatim(evidence: dict, node_text: str | None) -> None:
-    """Record only complete, literal quotes for numerical review, including on report refresh."""
+    """Bind literal excerpts for export and complete sentences for numerical review."""
+    evidence.pop("literal_quote", None)
     evidence.pop("verbatim_sentence", None)
     quote = evidence.get("quote")
     if evidence.get("quote_ok") is not True or not node_text or not isinstance(quote, str):
@@ -154,6 +155,8 @@ def annotate_verbatim(evidence: dict, node_text: str | None) -> None:
     quote = " ".join(quote.split())
     if not quote:
         return
+    if quote in text:
+        evidence["literal_quote"] = quote
     if not quote.endswith((".", "!", "?")):
         quote += "."
     spans = sentence_spans(text)
