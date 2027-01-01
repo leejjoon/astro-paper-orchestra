@@ -194,6 +194,16 @@ passage. Inspect `literature_agent_output/literature_claims.md` before `write`.
 The guide includes an offline example that separates a calibration method
 from the author's measured velocity and software version.
 
+#### Building an editable first draft
+
+Use `write --from-outline` for an offline draft assembled from linked
+observations, measurement tables and registered plots. The
+[AASTeX walkthrough](design/examples/velocity/writing/README.md) shows where
+to put the `% ORCHESTRA` markers in your template. Omit `--from-outline`
+to use the configured writer model. Both paths run an offline evidence review
+and check the PDF build. On a build error, inspect
+`latex_writeup/raw_draft_paper.build.log` alongside the editable TeX.
+
 #### Checking the draft against its sources
 ```bash
 python run_steps.py factcheck --workdir work/paper1          # numbers in the draft vs. materials, figure text

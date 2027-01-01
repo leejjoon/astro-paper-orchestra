@@ -205,6 +205,10 @@ def parser():
 
     sp = add("write", drafting.write, "Write the remaining sections -> raw_draft_paper.tex.")
     sp.add_argument(
+        "--from-outline", action="store_true",
+        help="Assemble linked author records in template slots offline, without calling a model.",
+    )
+    sp.add_argument(
         "--paper-notes",
         action="store_true",
         help="Give the writer each body paper's claim-free summary notes and passages, and mark "

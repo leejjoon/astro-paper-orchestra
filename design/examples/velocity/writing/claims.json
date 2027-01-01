@@ -1,0 +1,21 @@
+{
+  "introduction": [
+    {
+      "kind": "author",
+      "text": "How does calibration change the apparent radial velocity shift of a synthetic target between nights?",
+      "evidence_ids": ["p-ccd89ca06c98"]
+    }
+  ],
+  "related_work": [
+    {
+      "kind": "literature",
+      "text": "A stable comparison star can trace instrumental drift across nights.",
+      "evidence_ids": ["ref-drift"]
+    },
+    {
+      "kind": "literature",
+      "text": "A comparison star cannot exclude variability in the target.",
+      "evidence_ids": ["ref-limit"]
+    }
+  ]
+}

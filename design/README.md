@@ -82,6 +82,8 @@ source passages before approving a candidate.
 The [literature research CLI](literature-research.md) turns a reviewed outline and
 author library into a reading list for [issue #3](https://github.com/leejjoon/astro-paper-orchestra/issues/3).
 Review the eligible keys before generating prose.
+The [first draft walkthrough](examples/velocity/writing/README.md) assembles the
+synthetic velocity study in AASTeX and checks the compiled references offline.
 
 ## Planned work
 

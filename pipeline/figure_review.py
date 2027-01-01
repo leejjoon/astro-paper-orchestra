@@ -78,6 +78,22 @@ def check_reference(item, line, prose, panel, ambiguous):
         ref["issues"].append(f"{failure['number']} — {failure['issue']}.")
 
 
+def references(text):
+    """Cleveref accepts several labels in a single reference command."""
+    for match in REFERENCE.finditer(text):
+        labels = match[1].split(",") if match[0].startswith((r"\cref", r"\Cref")) else [match[1]]
+        for label in labels:
+            yield label.strip(), match[2]
+
+
+def caption_matches(caption, registered):
+    """Permit TeX escaping of literal punctuation in plain-text plot captions."""
+    expected = " ".join(registered.split())
+    return bool(caption) and (
+        caption == expected or re.sub(r"\\([%&#_$])", r"\1", caption) == expected
+    )
+
+
 def inspect_tex(text, items, issues):
     body, offset = document_body(text)
     counts = Counter(LABEL.findall(body))
@@ -104,7 +120,7 @@ def inspect_tex(text, items, issues):
             item["placements"].append({"line": start, "caption": caption, "labels": labels})
             if path.removeprefix("./") != "figures/" + name:
                 item["issues"].append(f"L{start} check the graphics path for {path}.")
-            if not caption or caption != " ".join(item["caption"].split()):
+            if not caption_matches(caption, item["caption"]):
                 item["issues"].append(f"L{start} caption missing or different from registration.")
             if not labels:
                 item["issues"].append(f"L{start} missing figure label.")
@@ -118,14 +134,14 @@ def inspect_tex(text, items, issues):
         if not any(start <= graphic.start() < end for start, end in ranges):
             issues.append(f"Check graphic outside a figure environment ({graphic[1]}).")
     for line, prose in enumerate(body.splitlines(), offset + 1):
-        refs = list(REFERENCE.finditer(prose))
-        for match in refs:
-            targets = by_label.get(match[1], [])
-            if not targets and (match[1].lower().startswith("fig") or match[1] not in counts):
-                issues.append(f"L{line} unresolved reference {match[1]}.")
+        refs = list(references(prose))
+        for label, panel in refs:
+            targets = by_label.get(label, [])
+            if not targets and (label.lower().startswith("fig") or label not in counts):
+                issues.append(f"L{line} unresolved reference {label}.")
             for item in targets:
                 check_reference(
-                    item, line, prose.strip(), match[2], len(refs) > 1 or len(targets) > 1
+                    item, line, prose.strip(), panel, len(refs) > 1 or len(targets) > 1
                 )
     for item in items.values():
         if not item["placements"]:

@@ -47,10 +47,9 @@ def _publish(work, step, files):
         print(f"Review {path}")
 
 
-def materials(work: Workspace):
-    sources, figures = _sources(work)
+def source_inventory(work, sources, figures):
     root = Path(work.materials)
-    report = inventory(
+    return inventory(
         **sources,
         user_figures=figures,
         idea_name=Path(work.idea).name,
@@ -58,6 +57,10 @@ def materials(work: Workspace):
         must_cite=_read(root / "must_cite.txt", optional=True),
         must_cite_bib=_read(root / "must_cite.bib", optional=True),
     )
+
+
+def materials(work: Workspace):
+    report = source_inventory(work, *_sources(work))
     _publish(
         work,
         "materials",

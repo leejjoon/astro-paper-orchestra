@@ -1,0 +1,18 @@
+{
+  "passages": [
+    {
+      "id": "ref-drift",
+      "key": "Control",
+      "role": "method",
+      "location": "Methods, paragraph 1",
+      "text": "A stable comparison star can trace instrumental drift across nights."
+    },
+    {
+      "id": "ref-limit",
+      "key": "Control",
+      "role": "limitation",
+      "location": "Discussion, paragraph 2",
+      "text": "A comparison star cannot exclude variability in the target."
+    }
+  ]
+}
