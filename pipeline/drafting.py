@@ -24,7 +24,12 @@ from .workspace import (
 )
 
 
-def compile_tex(tex_path: str) -> str:
+def compile_tex(tex_path: str, *, draft=False) -> str | None:
+    if draft:
+        from .tex_build import build_draft
+
+        return build_draft(tex_path)
+
     from utils.pdf_utils import compile_latex
 
     d, name = osp.split(tex_path)
@@ -251,19 +256,24 @@ def check_manuscript(work, path, *, bib_dir=None, expected=None):
     if final and binding != expected:
         raise WorkspaceError("Evidence changed during generation. Rerun literature.")
     if allowed is None:
-        return binding
-    if not binding.selection or binding.selection != handoff_id(work, allowed):
-        raise WorkspaceError("Run literature with the current selection before writing or refining.")
-    if passage_file(work).exists():
-        if binding.opening != opening_id(work):
-            raise WorkspaceError("The claims or review changed. Rerun literature with --claims.")
-        check_opening(work, path)
-
-    used = check_citations(Path(path).read_text(), allowed, final=final)
+        # Legacy writers have a citation map but no policy or reviewed selection.
+        if not final or not bib_dir:
+            return binding
+        allowed = json.loads(Path(work.citation_map).read_text())
+        used = check_citations(Path(path).read_text(), allowed)
+    else:
+        if not binding.selection or binding.selection != handoff_id(work, allowed):
+            raise WorkspaceError("Run literature with the current selection before writing or refining.")
+        if passage_file(work).exists():
+            if binding.opening != opening_id(work):
+                raise WorkspaceError("The claims or review changed. Rerun literature with --claims.")
+            check_opening(work, path)
+        used = check_citations(Path(path).read_text(), allowed, final=final)
     if not used:
         return binding
     bib = (Path(bib_dir) if bib_dir else Path(path).parent) / "references.bib"
-    actual = bib_identities(bib.read_text()) if bib.is_file() else {}
+    require(bib, "Restore references.bib for " + ", ".join(sorted(used)) + ".")
+    actual = bib_identities(bib.read_text())
     changed = changed_references(used, actual, bib_identities(work.library_bib()))
     if changed:
         raise WorkspaceError(
@@ -273,47 +283,64 @@ def check_manuscript(work, path, *, bib_dir=None, expected=None):
     return binding
 
 
-def write(work: Workspace, *, model=None, paper_notes=False, corpus=None):
-    from methods.agents.section_writing_agent import SectionWritingAgent
+def write(work: Workspace, *, model=None, paper_notes=False, corpus=None, from_outline=False):
+    from . import draft_review, manuscript
 
     cfg = work.load_config()
     binding = check_manuscript(work, work.template)
     require(work.citation_map, "Run `literature` first.")
-    model = model or cfg["writer_model"]
-    outline = work.lit_outline if osp.exists(work.lit_outline) else work.outline
-    notes = _writer_paper_notes(work, corpus) if (paper_notes or cfg.get("writer_paper_notes")) else None
-    backup(work, "write", [work.draft, work.draft.replace(".tex", ".pdf")])
-
+    require(work.outline, "Run `outline` first.")
+    template = Path(work.template).read_text()
+    plan, records = manuscript.writer_inputs(work, template)
+    if from_outline:
+        if model or paper_notes or corpus:
+            raise WorkspaceError("Use --from-outline without model or paper-note options.")
+        model = "linked author records"
+    else:
+        model = model or cfg["writer_model"]
     t0 = time.time()
-    writer = SectionWritingAgent(
-        outline_path=outline,
-        template_path=work.template,
-        idea_path=work.idea,
-        experimental_log_path=work.log,
-        citation_map_path=work.citation_map,
-        figures_info_path=work.figures_info,
-        guidelines_path=work.guidelines,
-        model_name=model,
-        paper_notes=notes,
-    )
     with tempfile.TemporaryDirectory(dir=work.latex) as folder:
         candidate = Path(folder) / "candidate.tex"
-        writer.run(output_path=str(candidate))
+        if from_outline:
+            candidate.write_text(manuscript.assemble(template, plan, records))
+        else:
+            from methods.agents.section_writing_agent import SectionWritingAgent
+
+            notes = None
+            if paper_notes or cfg.get("writer_paper_notes"):
+                notes = _writer_paper_notes(work, corpus)
+            writer = SectionWritingAgent(
+                outline_path=work.lit_outline if osp.exists(work.lit_outline) else work.outline,
+                template_path=work.template,
+                idea_path=work.idea,
+                experimental_log_path=work.log,
+                citation_map_path=work.citation_map,
+                figures_info_path=work.figures_info,
+                guidelines_path=work.guidelines,
+                model_name=model,
+                paper_notes=notes,
+            )
+            writer.run(output_path=str(candidate))
         require(candidate, "The writer produced no draft.")
         try:
             check_manuscript(work, candidate, bib_dir=work.latex, expected=binding)
+            if Path(work.template).read_text() != template:
+                raise WorkspaceError("Template changed during writing. Check the edits and rerun write.")
+            draft = candidate.read_text()
+            manuscript.protect_template(template, draft)
+            manuscript.check_floats(work, draft)
         except WorkspaceError:
             work.backup("rejected_write", [str(candidate)])
             raise
+        backup(work, "write", [work.draft, work.draft.replace(".tex", ".pdf")])
         candidate.replace(work.draft)
     previous = work.last_round_number()
     work.mark("write", model=model, compiled=False, previous_round=previous)
-    pdf = compile_tex(work.draft)
+    pdf = compile_tex(work.draft, draft=True)
     if pdf:
         work.mark("write", model=model, compiled=True, previous_round=previous)
     report(t0, [work.draft, pdf or work.draft.replace(".tex", ".pdf")])
-    if not pdf:
-        print("   PDF did not compile; see latex_writeup/raw_draft_paper.log")
+    draft_review.review(work, tex=work.draft)
 
 
 def _writer_paper_notes(work, corpus):
