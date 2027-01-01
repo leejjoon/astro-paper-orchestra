@@ -7,6 +7,7 @@ Skip small bare integers and numbers inside citation and formatting commands.
 import json
 import os
 import re
+from dataclasses import replace
 from decimal import Decimal
 from itertools import chain
 from typing import Dict, Iterable, List, Set
@@ -128,6 +129,41 @@ _CARD = re.compile(r"\bfor\s+([\w -]{1,80}?)\s*=\s*[+-]?\s*$", re.I)
 _ERROR = re.compile(r"\s*±\s*")
 _GROUP_END = re.compile(r"\s*\)")
 _LABEL_UNIT = re.compile(r"\s*\|?[^|]*\(([^()|]+)\)\s*\|")
+_BOUND_LABEL = re.compile(r"\b(upper|lower) limit\b", re.IGNORECASE)
+_TABLE_HEADER = r"Quantity & Sample & Method & Estimate & Uncertainty type & Status \\"
+_ESTIMATE = re.compile(
+    r"\s*For (?P<sample>[^,]+), the (?P<method>[^,]{1,160}?) estimate of (?P<quantity>[^,]{1,160}?) was "
+    r"(?P<estimate>[^()]+?)\s*\((?P<convention>[^,()]+),\s*(?P<status>[^()]+)\)\.?\s*",
+    re.IGNORECASE,
+)
+
+
+def _draft_observations(text, line, original, measurement_table):
+    """Only the estimate is a measurement in the writer's labeled sentences and rows."""
+    if match := _ESTIMATE.fullmatch(text):
+        fields = match.groupdict()
+        estimate = fields.pop("estimate")
+        offset = match.start("estimate")
+    elif measurement_table and len(cells := re.split(r"(?<!\\)&", text)) == 6 and text.rstrip().endswith(r"\\"):
+        quantity, sample, method, estimate, convention, status = cells
+        fields = {
+            "quantity": quantity, "sample": sample, "method": method,
+            "convention": convention, "status": status.rstrip().removesuffix(r"\\"),
+        }
+        offset = sum(len(cell) + 1 for cell in cells[:3])
+    else:
+        yield from _observations(text, "draft", line, original)
+        return
+
+    parsed = list(_observations(estimate, "draft", line, original))
+    if len(parsed) != 1 or not parsed[0].unit:
+        yield from _observations(text, "draft", line, original)
+        return
+    obs = parsed[0]
+    labels = {key: re.sub(r"\\([&#_{}])", r"\1", value.strip()) for key, value in fields.items()}
+    bound = _BOUND_LABEL.search(labels["quantity"])
+    yield replace(obs, **labels, position=offset + obs.position,
+                  limit=obs.limit or (bound[1].lower() if bound else ""))
 
 
 def _observations(text, source, line, original):
@@ -167,7 +203,7 @@ def _observations(text, source, line, original):
             limit = "upper" if (bound[1] or bound[2]).lower() in ("<", "≤", "upper") else "lower"
         if table and literal == cells[2].lstrip("+-−"):
             method = cells[1]
-            if bound := re.search(r"\b(upper|lower) limit\b", cells[0], re.I):
+            if bound := _BOUND_LABEL.search(cells[0]):
                 limit = bound[1].lower()
         yield Observation(
             source, line, original, literal, pos, Decimal(literal.replace(",", "")),
@@ -175,10 +211,43 @@ def _observations(text, source, line, original):
         )
 
 
+def _log_observation(row, source, line, original):
+    # Only the value and uncertainty cells are quantitative evidence. A sample
+    # number or a number in a method name is not a separate observation.
+    value = row["value"].replace("−", "-")
+    estimate = f"{value} ± {row['uncertainty']} {row['unit']}"
+    parsed = list(_observations(_normalize_source(velocity_notation(estimate)), source, line, original))
+    if len(parsed) != 1 or not parsed[0].unit or parsed[0].uncertainty is None:
+        return None
+    bound = _BOUND_LABEL.search(row["quantity"])
+    return replace(
+        parsed[0], quantity=row["quantity"], method=row["method"], sample=row["sample"],
+        convention=row["convention"], status=row["status"], limit=bound[1].lower() if bound else "",
+    )
+
+
 def observations(sources):
     """Keep raw notation, method and source coordinates alongside parsed magnitudes."""
+    from methods import evidence
+
     for name, source in sources.items():
+        extended = False
         for line, original in enumerate(source.splitlines(), 1):
+            cells = evidence.table_values(original.strip())
+            if not cells:
+                extended = False
+            elif header := evidence.table_header(cells):
+                extended = header == evidence.EXTENDED_COLUMNS
+            elif extended:
+                if len(cells) != len(evidence.EXTENDED_COLUMNS):
+                    continue
+                row = dict(zip(evidence.EXTENDED_COLUMNS, cells))
+                if any(evidence.invalid_fields(row)):
+                    continue
+                record = _log_observation(row, name, line, original)
+                if record is not None:
+                    yield record
+                    continue
             raw = re.sub(r"^[ \t]*-[ \t]+", "", original)
             raw = _unwrap_units(_normalize_signs(raw)).replace(r"\%", "%").replace(r"\,", " ").replace("~", " ")
             raw = _UNIT_CELL.sub(" ", raw.replace("$", " "))
@@ -206,9 +275,15 @@ def check(tex: str, sources: Dict[str, str], *, detailed=False, measurements=())
         return " " + "\n" * match.group().count("\n")
 
     prose = CITATION.sub(strip_citation, body)
+    measurement_table = False
     for lineno, line in enumerate(prose.splitlines(), start=offset_lines + 1):
+        if " ".join(line.split()) == _TABLE_HEADER:
+            measurement_table = True
+            continue
+        if r"\end{tabular}" in line:
+            measurement_table = False
         norm = velocity_notation(_normalize_tex(_unwrap_units(_normalize_signs(line))))
-        for obs in _observations(norm, "draft", lineno, line):
+        for obs in _draft_observations(norm, lineno, line, measurement_table):
             literal, pos, negative = obs.literal, obs.position, obs.negative
             if (not obs.unit and not obs.limit and obs.uncertainty is None
                     and obs.magnitude <= 10 and obs.magnitude == obs.magnitude.to_integral_value()):

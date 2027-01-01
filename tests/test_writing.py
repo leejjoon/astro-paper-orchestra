@@ -80,6 +80,29 @@ class WritingTests(unittest.TestCase):
         self.assertEqual(len(report["opening"]), 3)
         self.assertEqual(report["counts"]["incomplete"], 3)
 
+    def test_review_catches_mutations_in_both_prose_and_table(self):
+        from pipeline.verification import numerical_review
+
+        self.fixed()
+        original = self.assemble()
+        self.assertEqual(numerical_review(self.work, self.draft, None)[3], [])
+        for old, new, reason, count in (
+            ("+7.30", "-7.30", "Sign", 2),
+            ("+7.30", "+7.3", "Precision", 2),
+            (r"+7.30 \pm 0.20", r"+7.30 \pm 0.2", "Precision", 2),
+            (r"+7.30 \pm 0.20$ m/s", r"+7.30 \pm 0.20$ km/s", "Unit", 2),
+            ("+7.30", "+7.50", "Sample", 4),
+            ("Fixed calibration", "Drift correction", "Method", 6),
+            ("standard error", "standard deviation", "Convention", 6),
+            ("provisional", "current", "Status", 6),
+        ):
+            with self.subTest(old=old, new=new):
+                changed = original.replace(old, "@SWAP@").replace(new, old).replace("@SWAP@", new)
+                self.draft.write_text(changed)
+                findings = numerical_review(self.work, self.draft, None)[3]
+                self.assertEqual(len({row["line"] for row in findings}), count, findings)
+                self.assertEqual([row["issue"].split()[0] for row in findings], [reason] * count)
+
     def test_generated_inputs_and_writer_errors_are_distinct(self):
         plan = read_json(VELOCITY / "outline.json")
         last = plan["section_plan"][-1]["subsections"][0]

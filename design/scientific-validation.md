@@ -188,6 +188,50 @@ in verified quotations. Two derived differences lacked a direct match and
 four values lacked a citation verdict. These counts measure the availability
 of review pointers. The pilot does not score correctness of attribution.
 
+## Paired manuscript checks for #10
+
+The [writing regression](../tests/test_writing.py) assembles the synthetic
+velocity manuscript with its registered figure, then changes one property
+at a time. Each affected observation occurs twice, once in prose and once
+in the table. The test checks the reason and number of flagged lines.
+The original draft had zero numerical warnings. The last two rows use
+separate controls from the [quantity pairs](examples/factcheck/quantities.json)
+and the [offline citation workflow](../tests/test_workflows.py).
+
+| Change | Missed / affected lines | False alarms on corresponding correct lines |
+| --- | ---: | ---: |
+| Reverse the target sign | 0/2 | 0/2 |
+| Substitute km/s for m/s without rescaling | 0/2 | 0/2 |
+| Shorten the target value by one decimal place | 0/2 | 0/2 |
+| Shorten its uncertainty by one decimal place | 0/2 | 0/2 |
+| Exchange target and comparison values | 0/4 | 0/4 |
+| Exchange fixed calibration and drift correction | 0/6 | 0/6 |
+| Replace standard error with standard deviation | 0/6 | 0/6 |
+| Exchange current and provisional status | 0/6 | 0/6 |
+| Report the 820 ppm upper bound as a detection | 0/1 | 0/1 |
+| Attribute the author's velocity to the atlas | 0/1 | 0/1 |
+
+The last control uses a synthetic index and a simulated positive verdict.
+The logged velocity passes numerical review in both variants. Only the
+misattributed variant puts the number in the cited clause when the paper
+contains no such value. That discrepancy triggers a review hint. A missing
+paper remains incomplete. A separate simulated negative verdict is marked
+for review. These controls exercise the reporting logic, and do not measure
+a model's ability to judge scientific support.
+
+The checker compares decimal places only within the same recognized unit.
+Precision after conversion can be ambiguous, as in `-2400 m/s`. The extended
+log format binds quantity, sample, method, convention and status to a single
+observation. The generated single-line sentences and labeled table rows
+supply the corresponding fields. Rewording or reflowing them can lose that
+context. An author must still inspect arbitrary prose and inferred claims.
+
+Replaying the 27 fixed drafts against the saved verdicts reproduced the
+[combined review](#combined-draft-review) results above. It caught 15 of
+19 seeded problems and raised no alerts on six valid drafts. Both inserted
+values were detected. The four misses and the extra software-version alert
+remain. These small controls reuse sentences and are not independent samples.
+
 ## Reproduction
 
 Use the [test environments](../tests/README.md). From the application root,
@@ -197,6 +241,9 @@ run the public fixtures with the standalone benchmark checkout alongside it.
 python -B -m unittest discover -s tests -p test_plan_validation.py
 python -B -m unittest discover -s tests -p test_factcheck.py
 python -B -m unittest discover -s tests -p test_review_measurements.py
+python -B -m unittest discover -s tests -p test_writing.py
+python -B -m unittest discover -s tests -p test_workflows.py
+python -B -m unittest discover -s tests -p test_propose_fixes.py
 PYTHONPATH=. python -B tests/replay_science.py ../astro-paper-orchestra-benchmarks
 ```
 

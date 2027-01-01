@@ -15,7 +15,7 @@ from citations.report import rewrite_report
 from citations.summaries import WRITER_FIELDS, summarize
 
 from .runner import report
-from .workspace import REPO_DIR, Workspace, WorkspaceError, backup, require
+from .workspace import REPO_DIR, Workspace, WorkspaceError, require
 
 
 def numerical_review(work, tex, sources):
@@ -337,23 +337,52 @@ def fulltexts(work: Workspace, *, corpus=None, no_fetch=False, retry_failed=Fals
     print(f"   Terminal:  {pt} -m papertrail.cli inbox list|add|convert --wanted {out}")
 
 
-def citefix(work: Workspace, *, apply, tex=None, report=None):
+def _save_correction(draft, text):
+    """Stay beside the bibliography and figures. Never replace an earlier revision."""
+    from itertools import count
+
+    for number in count(1):
+        suffix = "_corrected" + (f"_{number}" if number > 1 else "")
+        output = draft.with_name(draft.stem + suffix + ".tex")
+        siblings = (".pdf", "_review.md", "_review.json", "_citecheck.md", "_citecheck.json", "_papertrail.json")
+        if any(osp.lexists(output.with_name(output.stem + ext)) for ext in siblings):
+            continue
+        try:
+            with output.open("x", encoding="utf-8") as stream:
+                stream.write(text)
+            return output
+        except FileExistsError:
+            continue
+
+
+def citefix(work: Workspace, *, apply, tex=None, report=None, recheck=False, corpus=None, model=None):
     from citations.fixes import apply_fixes
 
+    from . import draft_review
+
     work.load_config()
-    tex_path = osp.abspath(tex) if tex else work.latest_draft()
-    report_json = report or osp.splitext(tex_path)[0] + "_citecheck.json"
-    require(report_json, "No citecheck report; run `citecheck --propose-fixes` first.")
-    fixes = json.loads(Path(report_json).read_text()).get("fixes") or []
-    tex = Path(tex_path).read_text(encoding="utf-8")
-    new_tex, done = apply_fixes(tex, fixes, apply)
-    backup(work, "citefix", [tex_path])
-    with open(tex_path, "w", encoding="utf-8") as f:
-        f.write(new_tex)
-    for f in fixes:
-        if f["id"] in done:
-            print(f"   applied {f['id']} (line {f['line']}, {f['key']}): {f['new'][:100]}")
-    print(
-        "Re-run citecheck: the edited sentences were already checked when the fixes were "
-        "proposed, so they come from the cache."
-    )
+    draft = Path(tex or work.latest_draft()).absolute()
+    require(draft, "Supply the draft with --tex.")
+    report_json = Path(report) if report else draft.with_name(draft.stem + "_citecheck.json")
+    require(report_json, "No citecheck report. Run citecheck --propose-fixes first.")
+    if recheck:
+        corpus = work.corpus_root(corpus)
+    elif corpus or model:
+        raise WorkspaceError("Use --recheck with --corpus or --model.")
+    try:
+        data = json.loads(report_json.read_text(encoding="utf-8"))
+        fixes = data.get("fixes") if isinstance(data, dict) else None
+        if not isinstance(fixes, list) or not all(isinstance(f, dict) for f in fixes):
+            raise ValueError("Expected a citecheck report with a list of proposed fixes.")
+        new_tex, done = apply_fixes(draft.read_text(encoding="utf-8"), fixes, apply)
+    except ValueError as exc:
+        raise WorkspaceError(f"Cannot apply citation fixes. {exc}") from exc
+
+    output = _save_correction(draft, new_tex)
+    print(f"Applied {', '.join(done)} to {output}")
+    if recheck:
+        citecheck(work, tex=str(output), corpus=corpus, model=model, mode="full", no_publish=True)
+        report_json = None
+    draft_review.review(work, tex=str(output), cite_report=report_json)
+    if not recheck:
+        print(f"For a full-text check, run citecheck --workdir {work.root} --tex {output} --no-publish.")

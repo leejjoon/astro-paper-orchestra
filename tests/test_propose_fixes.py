@@ -22,6 +22,27 @@ def propose(kind, new, checked):
     return citecheck.propose_fixes([ROW], TEX, llm, lambda t, probe: checked, log=lambda *a: None)[0]
 
 
+class Selection(unittest.TestCase):
+    def test_edits_only_apply_to_unique_nonoverlapping_original_spans(self):
+        from citations.fixes import apply_fixes
+
+        fixes = [
+            {"id": "a", "old": "red", "new": "blue"},
+            {"id": "b", "old": "blue", "new": "green"},
+            {"id": "c", "old": "red and", "new": ""},
+        ]
+        text = "red and blue"
+        self.assertEqual(apply_fixes(text, fixes, ["b", "a"])[0], "blue and green")
+        for draft, proposals, ids in (
+            (text, fixes, ["a", "c"]), (text, fixes, ["a", "unknown"]),
+            (text, fixes, ["a", "a"]), (text, fixes + fixes, ["a"]),
+            ("red", fixes, ["a", "b"]), ("red and red", fixes, ["a"]),
+            ("aaa", [{"id": "x", "old": "aa", "new": "b"}], ["x"]),
+        ):
+            with self.subTest(draft=draft, ids=ids), self.assertRaises(ValueError):
+                apply_fixes(draft, proposals, ids)
+
+
 class Status(unittest.TestCase):
     def test_dropping_the_only_citation_passes(self):
         f = propose("drop_citation", "We use plane-parallel layers.", [])

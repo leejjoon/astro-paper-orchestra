@@ -77,14 +77,28 @@ def propose_fixes(
 
 
 def apply_fixes(tex: str, fixes: list[dict], ids: list[str]) -> tuple[str, list[str]]:
-    done = []
-    for f in fixes:
-        if f["id"] in ids:
-            if tex.count(f["old"]) != 1:
-                raise ValueError(f"fix {f['id']}: 'old' no longer occurs exactly once")
-            tex = tex.replace(f["old"], f["new"])
-            done.append(f["id"])
-    missing = set(ids) - set(done)
-    if missing:
-        raise ValueError(f"unknown fix ids: {sorted(missing)}")
-    return tex, done
+    """Locate every approved edit in the original, so one edit cannot retarget another."""
+    if not ids or len(ids) != len(set(ids)):
+        raise ValueError("Select one or more distinct fix ids")
+    spans = []
+    for fid in ids:
+        matches = [f for f in fixes if f.get("id") == fid]
+        if len(matches) != 1:
+            raise ValueError(f"Unknown or ambiguous fix id: {fid}")
+        old, new = matches[0].get("old"), matches[0].get("new")
+        if not isinstance(old, str) or not old or not isinstance(new, str):
+            raise ValueError(f"Missing edit text for fix {fid}")
+        start = tex.find(old)
+        if start < 0 or start != tex.rfind(old):
+            raise ValueError(f"fix {fid}: 'old' no longer occurs exactly once")
+        spans.append((start, start + len(old), fid, new))
+    parts, done = [], []
+    cursor = 0
+    for start, end, fid, new in sorted(spans):
+        if start < cursor:
+            raise ValueError(f"Overlapping fixes: {done[-1]} and {fid}")
+        parts.extend((tex[cursor:start], new))
+        done.append(fid)
+        cursor = end
+    parts.append(tex[cursor:])
+    return "".join(parts), done

@@ -1,4 +1,9 @@
 [
+  ["+7.30 ± 0.20 m/s", "+7.30 ± 0.20 m/s", null],
+  ["+7.30 ± 0.20 m/s", "+7.3 ± 0.20 m/s", "Precision"],
+  ["+7.30 ± 0.20 m/s", "+7.30 ± 0.200 m/s", "Precision"],
+  ["Depth upper limit 820 ppm", "The upper limit is 820 ppm.", null],
+  ["Depth upper limit 820 ppm", "The depth was 820 ppm.", "Limit"],
   ["-2.40 km/s", "-2400 m/s", null],
   ["-2.40 km/s", "+2400 m/s", "Sign"],
   ["+7.3 m/s", "0.0073 km/s", null],

@@ -280,10 +280,12 @@ def parser():
         help="Propose a minimal edit for each flagged citation, re-checked with a full read.",
     )
 
-    sp = add("citefix", verification.citefix, "Apply proposed citation fixes by id.", model=False)
+    sp = add("citefix", verification.citefix, "Apply selected fixes to a new draft and review it.")
     sp.add_argument("--tex", help="Draft to edit (default: latest refined, else raw draft).")
     sp.add_argument("--report", help="citecheck JSON report with the proposals.")
     sp.add_argument("--apply", nargs="+", required=True, help="Fix ids to apply.")
+    sp.add_argument("--recheck", action="store_true", help="Run full-text citecheck locally. May call the model.")
+    sp.add_argument("--corpus", help="Papertrail corpus for --recheck.")
 
     add("status", status, "Show progress.", model=False)
 

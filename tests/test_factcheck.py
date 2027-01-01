@@ -176,6 +176,40 @@ class NumericalChecks(unittest.TestCase):
                     (finding,) = findings
                     self.assertTrue(finding["issue"].startswith(reason), finding)
 
+    def test_numeric_sample_names_are_labels_only_in_the_measurement_layout(self):
+        from pipeline.manuscript import measurement_table
+
+        log = {"log": (
+            "| Quantity | Method | Value | Unit | Sample | Uncertainty | Convention | Status |\n"
+            "| Shift | Fit | -3.40 | m/s | Star 42 | 0.01 | standard error | current |"
+        )}
+        row = {
+            "id": "x", "quantity": "Shift", "method": "Fit", "value": "-3.40", "unit": "m/s",
+            "sample": "Star 42", "uncertainty": "0.01", "convention": "standard error", "status": "current",
+        }
+        text = "\n".join(measurement_table([row], 1))
+        self.assertEqual(check(text, log), [])
+        extra = r"1 & 2 & 3 & $-3.40 \pm 0.01$ m/s & 42 & 5 \\"
+        finding, = check(text + "\n" + extra, log, detailed=True)
+        self.assertEqual(finding["number"], "42")
+
+    def test_figure_sample_is_independent_of_calibration(self):
+        from pipeline.figure_sources import panel_observations
+
+        panel = {"unit": "m/s", "convention": "standard error",
+                 "points": [{"value": "+7.30", "uncertainty": "0.20", "sample": "Target"}]}
+        points = list(panel_observations(panel, "plot"))
+        draft = ("For Target, the Fixed calibration estimate of Velocity shift was "
+                 r"$+7.30 \pm 0.20$ m/s (standard error, provisional).")
+        self.assertEqual(check(draft, {}, measurements=points), [])
+        for old, new, reason in (
+            ("Target", "Comparison", "Sample"),
+            ("standard error", "standard deviation", "Convention"),
+            ("7.30", "7.3", "Precision"),
+        ):
+            finding, = check(draft.replace(old, new), {}, measurements=points, detailed=True)
+            self.assertTrue(finding["issue"].startswith(reason), finding)
+
     def test_measurement_provenance_and_precision(self):
         from utils.factcheck import observations
 
