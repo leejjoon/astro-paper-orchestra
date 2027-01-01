@@ -282,6 +282,8 @@ source tables and common LaTeX spellings such as `$-$7.3 km s$^{-1}$`.
 It checks the decimal place of the value and symmetric uncertainty in
 the same recognized unit. For example, shortening `+7.30` to `+7.3`
 raises a precision warning. Exact unit conversions are compared numerically.
+The checker also compares K, mag, dex and days in their own units. For
+unrecognized units, check the sample, method and precision manually.
 For the [velocity example](design/examples/velocity), it checks the generated
 Results sentences and table against individual log rows, including sample,
 method, uncertainty convention and status. Plot inputs supply sample and
@@ -341,10 +343,13 @@ when the publisher allows it; papers it can't fetch are listed for you to downlo
   the original. Overlapping edits stop the operation before it creates a file.
   Use `--tex PATH` to select the corrected draft in later commands.
 - By default, `citefix` reruns the offline draft review. It reuses only current
-  citation evidence and marks changed claims unchecked. For full-text review,
+  citation evidence. Changed claims and citations shifted by earlier edits
+  can appear as unchecked because the review uses exact source positions.
+  For full-text review,
   add `--recheck` and, if needed, `--corpus PATH`. This runs `citecheck` in full
-  mode on the corrected draft, reuses eligible cached reads and may incur
+  mode on the entire corrected draft, bypasses cached verdicts and may incur
   model charges. It saves reports locally and skips Papertrail publication.
+  If the full read fails, the new draft still gets an offline review.
 - Papers with no full text that the authors vouch for go in
   `<workdir>/citecheck_author_checked.json` (`{key: note}`).
 - The report also lists "Numbers not in the cited paper": numbers in the clause around a citation

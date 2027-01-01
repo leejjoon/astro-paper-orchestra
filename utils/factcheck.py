@@ -23,7 +23,7 @@ _VELOCITY_UNIT = (
     r"(?:\s*/\s*s|(?:\s+|\s*·\s*)s(?:⁻¹|\^?[−-]1))(?![\w^⁻])"
 )
 _VELOCITY = re.compile(r"(?<=\d)\s*" + _VELOCITY_UNIT)
-_OTHER_UNIT = r"(?:(?i:ppm|percent)|[muµμ]?Jy|ms|s|[ck]?m)(?![\w/^⁻²³])|%"
+_OTHER_UNIT = r"(?:(?i:ppm|percent)|[muµμ]?Jy|ms|s|[ck]?m|K|mag|dex|days?)(?![\w/^⁻²³])|%"
 _UNIT = re.compile(rf"[^\S\r\n]*([ck]?m/s(?![\w^⁻²³])|{_OTHER_UNIT})")
 _UNIT_CELL = re.compile(
     rf"(?<=\d)[ \t]*\|[ \t]*(?=(?:{_VELOCITY_UNIT}|{_OTHER_UNIT})[ \t]*(?:\||$))",
@@ -112,6 +112,8 @@ def _unit(text, end):
         unit = "%" if unit.lower() == "percent" else "ppm"
     elif unit in ("µJy", "μJy"):
         unit = "uJy"
+    elif unit == "days":
+        unit = "day"
     return unit, match.end() if match else end
 
 
@@ -138,13 +140,23 @@ _ESTIMATE = re.compile(
 )
 
 
+def _draft_text(text):
+    return velocity_notation(_normalize_tex(_unwrap_units(_normalize_signs(text))))
+
+
+def _draft_label(text):
+    """Undo the writer's literal escapes before general TeX cleanup can erase them."""
+    text = text.strip().replace(r"\textasciitilde{}", "~").replace(r"\textasciicircum{}", "^")
+    return re.sub(r"\\([%&#_{}$])", r"\1", text).replace(r"\textbackslash{}", "\\")
+
+
 def _draft_observations(text, line, original, measurement_table):
     """Only the estimate is a measurement in the writer's labeled sentences and rows."""
-    if match := _ESTIMATE.fullmatch(text):
+    if match := _ESTIMATE.fullmatch(original):
         fields = match.groupdict()
         estimate = fields.pop("estimate")
         offset = match.start("estimate")
-    elif measurement_table and len(cells := re.split(r"(?<!\\)&", text)) == 6 and text.rstrip().endswith(r"\\"):
+    elif measurement_table and original.rstrip().endswith(r"\\") and len(cells := re.split(r"(?<!\\)&", original)) == 6:
         quantity, sample, method, estimate, convention, status = cells
         fields = {
             "quantity": quantity, "sample": sample, "method": method,
@@ -155,14 +167,16 @@ def _draft_observations(text, line, original, measurement_table):
         yield from _observations(text, "draft", line, original)
         return
 
-    parsed = list(_observations(estimate, "draft", line, original))
+    # The writer escapes literal carets in units like m s^-1.
+    estimate = estimate.replace(r"\textasciicircum{}", "^")
+    parsed = list(_observations(_draft_text(estimate), "draft", line, original))
     if len(parsed) != 1 or not parsed[0].unit:
         yield from _observations(text, "draft", line, original)
         return
     obs = parsed[0]
-    labels = {key: re.sub(r"\\([&#_{}])", r"\1", value.strip()) for key, value in fields.items()}
+    labels = {key: _draft_label(value) for key, value in fields.items()}
     bound = _BOUND_LABEL.search(labels["quantity"])
-    yield replace(obs, **labels, position=offset + obs.position,
+    yield replace(obs, **labels, position=len(_draft_text(original[:offset])) + obs.position,
                   limit=obs.limit or (bound[1].lower() if bound else ""))
 
 
@@ -201,13 +215,15 @@ def _observations(text, source, line, original):
         limit = ""
         if bound := _LIMIT.search(prefix):
             limit = "upper" if (bound[1] or bound[2]).lower() in ("<", "≤", "upper") else "lower"
+        quantity = ""
         if table and literal == cells[2].lstrip("+-−"):
+            quantity = cells[0]
             method = cells[1]
             if bound := _BOUND_LABEL.search(cells[0]):
                 limit = bound[1].lower()
         yield Observation(
             source, line, original, literal, pos, Decimal(literal.replace(",", "")),
-            _negative(text, pos), unit, method, limit, error,
+            _negative(text, pos), unit, method, limit, error, quantity=quantity,
         )
 
 
@@ -282,7 +298,7 @@ def check(tex: str, sources: Dict[str, str], *, detailed=False, measurements=())
             continue
         if r"\end{tabular}" in line:
             measurement_table = False
-        norm = velocity_notation(_normalize_tex(_unwrap_units(_normalize_signs(line))))
+        norm = _draft_text(line)
         for obs in _draft_observations(norm, lineno, line, measurement_table):
             literal, pos, negative = obs.literal, obs.position, obs.negative
             if (not obs.unit and not obs.limit and obs.uncertainty is None

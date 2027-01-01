@@ -47,7 +47,10 @@ the value, scope and unit before conversion can help.
   The words ppm and percent are case-insensitive. Unit symbols retain case.
 - Upper and lower bounds are distinct from unqualified measurements.
   The checker now flags even a dropped bound on a negative value. It groups
-  strict and inclusive inequalities by direction.
+  strict and inclusive inequalities by direction. A prose statement of a
+  bound can omit the estimation error in a log row. If the draft reports
+  an error it must agree. For a detection, omitting a recorded uncertainty
+  raises a warning, including in an abstract.
 - A four-column table or an explicit `for METHOD` label can disambiguate
   otherwise equal values. If the draft or source lacks a label, an author
   must verify ownership. Arbitrary prose, asymmetric uncertainties, missing
@@ -218,6 +221,14 @@ contains no such value. That discrepancy triggers a review hint. A missing
 paper remains incomplete. A separate simulated negative verdict is marked
 for review. These controls exercise the reporting logic, and do not measure
 a model's ability to judge scientific support.
+
+The [additional regression cases](../tests/test_factcheck.py) check that a
+four-column log and a plot can share the same number without the plot
+overriding the method or adding an uncertainty to the log row. They also
+cover an upper limit from an eight-column log, escaped labels, Unicode
+minus and en dash characters, and measurements in K, mag, dex and days.
+The latter units support like-for-like comparisons only. For unrecognized
+units the generic parser may lose attribution and uncertainty context.
 
 The checker compares decimal places only within the same recognized unit.
 Precision after conversion can be ambiguous, as in `-2400 m/s`. The extended

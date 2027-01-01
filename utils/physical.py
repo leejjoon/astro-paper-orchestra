@@ -20,6 +20,9 @@ SCALES = {
 
 def scaled(value, unit):
     """Move the decimal point exactly without rounding to a float or a tolerance."""
+    if unit in ("K", "mag", "dex", "day"):
+        # Compare these symbols only to themselves. Magnitudes and dex are logarithmic.
+        return unit, value
     dimension, power = SCALES[unit]
     sign, digits, exponent = value.as_tuple()
     return dimension, Decimal((sign, digits, exponent + power))
@@ -49,6 +52,9 @@ class Observation:
         return self.uncertainty
 
     def same_uncertainty(self, other):
+        # A bound quoted in prose need not repeat the log's estimation error.
+        if self.quantity and other.limit and not other.quantity and other.uncertainty is None:
+            return True
         # Literal magnitude matches with incomplete units cannot be rescaled.
         if not self.unit or not other.unit:
             return self.uncertainty == other.uncertainty
@@ -60,7 +66,7 @@ class Observation:
         if not self.unit or self.unit != other.unit:
             return True
         return self.magnitude.same_quantum(other.magnitude) and (
-            self.uncertainty is None or self.uncertainty.same_quantum(other.uncertainty)
+            other.uncertainty is None or self.uncertainty.same_quantum(other.uncertainty)
         )
 
 
@@ -105,7 +111,7 @@ class SourceIndex:
                     continue
                 candidates = [
                     obs for obs in candidates
-                    if getattr(obs, field).casefold() == expected.casefold()
+                    if getattr(obs, field).replace("−", "-").casefold() == expected.replace("−", "-").casefold()
                 ]
                 if not candidates:
                     return f"{field.capitalize()} differs from supplied measurement records"

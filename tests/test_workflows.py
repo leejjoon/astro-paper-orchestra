@@ -743,6 +743,13 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertEqual(corrected.read_text(), TEX.replace("We use", "We analyze"))
         pending = json.loads((latex / "raw_draft_paper_corrected_review.json").read_text())
         self.assertEqual(pending["citations"][0]["verdict"], "unchecked")
+        # A proposal can already have populated the full-read cache for the
+        # revised sentence. Explicit rechecking must ask again after selection.
+        with patch("utils.llm_backend_utils.call_llm_with_text_prompt", side_effect=mock_llm):
+            self.assertEqual(main([
+                "citecheck", "--workdir", str(self.work), "--tex", str(corrected),
+                "--corpus", str(self.root), "--mode", "full", "--no-publish",
+            ]), 0)
         with (
             patch("utils.llm_backend_utils.call_llm_with_text_prompt", side_effect=mock_llm) as llm,
             patch("pipeline.verification.publish_results") as publish,
@@ -758,6 +765,15 @@ class OfflineWorkflow(unittest.TestCase):
         self.assertEqual(corrected.read_text(), TEX.replace("We use", "We analyze"))
         self.assertEqual(report.read_bytes(), saved)
         self.assertEqual(draft.read_text(), TEX)
+        previous = latex / "raw_draft_paper_corrected_3_partial_citecheck.json"
+        previous.write_text("{}")
+        with patch("pipeline.verification.citecheck", side_effect=RuntimeError("read failed")):
+            with self.assertRaisesRegex(RuntimeError, "read failed"):
+                main(["citefix", "--workdir", str(self.work), "--apply", "fix",
+                      "--recheck", "--corpus", str(self.root)])
+        fallback = json.loads((latex / "raw_draft_paper_corrected_4_review.json").read_text())
+        self.assertEqual(fallback["citations"][0]["verdict"], "unchecked")
+        self.assertEqual(previous.read_text(), "{}")
 
     def test_fulltexts_retry_failed_normalized_arxiv_doi(self):
         from methods.literature_inputs import identifier

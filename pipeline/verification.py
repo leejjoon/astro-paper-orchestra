@@ -341,11 +341,13 @@ def _save_correction(draft, text):
     """Stay beside the bibliography and figures. Never replace an earlier revision."""
     from itertools import count
 
+    names = {p.name for p in draft.parent.iterdir()}
     for number in count(1):
         suffix = "_corrected" + (f"_{number}" if number > 1 else "")
         output = draft.with_name(draft.stem + suffix + ".tex")
-        siblings = (".pdf", "_review.md", "_review.json", "_citecheck.md", "_citecheck.json", "_papertrail.json")
-        if any(osp.lexists(output.with_name(output.stem + ext)) for ext in siblings):
+        if output.with_suffix(".pdf").name in names or any(
+            name.startswith(output.stem + "_") and name.endswith((".md", ".json")) for name in names
+        ):
             continue
         try:
             with output.open("x", encoding="utf-8") as stream:
@@ -380,9 +382,12 @@ def citefix(work: Workspace, *, apply, tex=None, report=None, recheck=False, cor
 
     output = _save_correction(draft, new_tex)
     print(f"Applied {', '.join(done)} to {output}")
-    if recheck:
-        citecheck(work, tex=str(output), corpus=corpus, model=model, mode="full", no_publish=True)
-        report_json = None
-    draft_review.review(work, tex=str(output), cite_report=report_json)
+    try:
+        if recheck:
+            citecheck(work, tex=str(output), corpus=corpus, model=model, mode="full", fresh=True, no_publish=True)
+            report_json = None
+    finally:
+        # Keep an offline review beside the revision even if the full read fails.
+        draft_review.review(work, tex=str(output), cite_report=report_json)
     if not recheck:
         print(f"For a full-text check, run citecheck --workdir {work.root} --tex {output} --no-publish.")
