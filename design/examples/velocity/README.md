@@ -8,6 +8,8 @@ The [author figure example](figures/README.md) generates the [two-panel plot](fi
 from the same log and checks a short LaTeX draft against the plotted values.
 The [first manuscript](writing/README.md) combines that figure with the reviewed
 outline, an evidence-linked opening and a measurement table in AASTeX.
+The [author review](revisions/README.md) corrects an unsupported planet claim
+while preserving an unrelated edit and the original manuscript.
 
 ## Scientific review
 

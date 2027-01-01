@@ -142,6 +142,41 @@ Each model step writes `<workdir>/logs/<time>_<step>.status.json` with its probl
 produced nothing (for example a review that got an HTTP error) is an error: the step exits with code 3
 and prints the errors, even though its output files exist. A fallback (a failed paper lookup) is a warning.
 Tests: `python -m unittest tests.test_fail_loudly` (no network).
+#### Reviewing proposed revisions
+
+Use [the velocity example](design/examples/velocity/revisions/README.md) to
+review a scientific correction separately from wording and formatting.
+This path gives the author control over every edit. The existing `refine`
+command runs the automated rewrite and scoring loop.
+
+```bash
+python run_steps.py propose-revisions --workdir work/paper1 --findings review.json
+# Read refine/proposals/ID/review.md, proposed.tex and proposed.diff first.
+python run_steps.py apply-revisions --workdir work/paper1 --review ID \
+    --accept detection --reject tone --defer spacing --build
+```
+
+Use [the saved JSON format](design/examples/velocity/revisions/findings.json)
+for an offline review. With no `--findings`, the configured review model
+(falling back to the reflection model) receives the draft text, idea,
+experimental log and open questions. This can incur charges. Override it
+with `--model`. This is a text review. Inspect the PDF for layout and use
+`review-figures` and `citecheck` for plots and full papers.
+
+Each finding needs a unique ID, an exact, unambiguous old passage, a
+replacement, category, severity, reason and either an exact source quote
+or explicit null evidence. Incomplete or invalid responses produce a failed
+status and cannot be applied. Generate a new proposal after correcting them.
+Use the latest review ID and decide every finding exactly once. Changed
+source files, modified proposal files and changed lines containing an
+accepted edit require a new review. Other author edits carry forward.
+
+`apply-revisions` works offline. It preserves the input and writes
+`refine/round_N/decisions.json`, `accepted.diff` and `final_refined_paper.tex`.
+The new round becomes current. With `--build`, a failed PDF build leaves
+the previous manuscript current. Only compile trusted TeX. Run
+`review-draft` on the new version to check for outstanding evidence gaps.
+
 #### Reviewing author figures
 
 Register an existing plot with `add-figure`. Optional `--data`, `--script`,

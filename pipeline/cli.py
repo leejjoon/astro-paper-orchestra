@@ -27,6 +27,8 @@ Steps (run in this order; `plotting` and `add-figure` are optional):
     summaries   prepare optional paper notes for the writer
     write       -> latex_writeup/raw_draft_paper.tex (+ compiled raw_draft_paper.pdf)
     refine      -> refine/round_N/ (reviewer feedback, revised .tex and .pdf)
+    propose-revisions  prepare individual scientific and editorial edits for review
+    apply-revisions    record author decisions and create a new manuscript round
     factcheck   flag missing values and conflicts in signs or units
     citecheck   check every citation against the cited paper's full text (papertrail corpus)
     review-draft  review measurements, citations and missing evidence together offline
@@ -74,6 +76,7 @@ from . import (
     figures,
     refinement,
     review,
+    revisions,
     verification,
 )
 from .figures import load_figures_info
@@ -106,9 +109,15 @@ def status(work: Workspace):
     for step in ("init", "outline", "research", "literature", "plotting", "write"):
         s = state.get(step)
         print(f"  {'[x]' if s else '[ ]'} {step:11s} {s['finished'] if s else ''}{problems(s)}")
+    proposal = state.get("propose-revisions")
+    if proposal:
+        last = state.get(f"refine_round_{work.last_round_number()}", {})
+        outcome = "applied" if last.get("review") == proposal["review"] else proposal["status"]
+        print(f"  Latest proposal {proposal['review']} · {outcome}")
     for r in work.refine_rounds():
         s = state.get(f"refine_{r}", {})
-        print(f"  [x] refine {r:6s} {s.get('finished', '')}{problems(s)}")
+        questions = f" · {s['open_questions']} open questions" if "open_questions" in s else ""
+        print(f"  [x] refine {r:6s} {s.get('finished', '')}{problems(s)}{questions}")
     figs = load_figures_info(work)
     print(f"\nRegistered figures ({len(figs)}):")
     for f in figs:
@@ -219,6 +228,17 @@ def parser():
     sp.add_argument("--rounds", type=int, default=1, help="Review/revise iterations in this run.")
     sp.add_argument("--from-tex", help="Refine this .tex instead of the latest result.")
     sp.add_argument("--review-model", help="Model for the reviews in this run (overrides review_model).")
+
+    sp = add("propose-revisions", revisions.propose, "Propose edits without changing the current draft.")
+    sp.add_argument("--from-tex", help="Review this manuscript instead of the current draft.")
+    sp.add_argument("--findings", help="Use saved reviewer JSON offline instead of calling a model.")
+
+    sp = add("apply-revisions", revisions.apply, "Save author decisions in a new round.", model=False)
+    sp.add_argument("--review", required=True, help="Latest proposal ID from propose-revisions.")
+    for action in ("accept", "reject", "defer"):
+        sp.add_argument("--" + action, nargs="+", default=[], help=f"Finding IDs to {action}.")
+    sp.add_argument("--resolve", nargs="+", default=[], help="Question IDs the author has resolved.")
+    sp.add_argument("--build", action="store_true", help="Require a successful PDF build before promotion.")
 
     sp = add("factcheck", verification.factcheck, "Flag missing values and sign or unit conflicts.", model=False)
     sp.add_argument("--tex", help="Draft to check (default: latest refined, else raw draft).")
