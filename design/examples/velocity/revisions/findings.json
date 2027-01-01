@@ -1,0 +1,41 @@
+{
+  "complete": true,
+  "findings": [
+    {
+      "id": "detection",
+      "category": "science",
+      "severity": "major",
+      "reason": "The comparison star tracks the instrumental shift. After correction the residual is consistent with zero, so a detection is unsupported.",
+      "evidence": {
+        "source": "log",
+        "quote": "The corrected target shift is consistent with zero."
+      },
+      "old": "We detected a planet.",
+      "new": "The corrected target shift is consistent with zero."
+    },
+    {
+      "id": "tone",
+      "category": "wording",
+      "severity": "minor",
+      "reason": "Describe the sign convention using active voice.",
+      "evidence": {
+        "source": "draft",
+        "quote": "Positive velocities indicate recession."
+      },
+      "old": "Positive velocities indicate recession.",
+      "new": "We take positive velocities to indicate recession."
+    },
+    {
+      "id": "spacing",
+      "category": "formatting",
+      "severity": "minor",
+      "reason": "Keep the time standard and its label together in the typeset output.",
+      "evidence": null,
+      "old": "Time standard: UTC.",
+      "new": "Time standard:~UTC."
+    }
+  ],
+  "questions": [
+    "Can the comparison star be treated as stable across both nights?"
+  ]
+}

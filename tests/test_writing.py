@@ -80,6 +80,34 @@ class WritingTests(unittest.TestCase):
         self.assertEqual(len(report["opening"]), 3)
         self.assertEqual(report["counts"]["incomplete"], 3)
 
+    def test_author_review_of_velocity_detection(self):
+        self.fixed()
+        correct = self.assemble()
+        finding = read_json(VELOCITY / "revisions/findings.json")["findings"][0]
+        self.assertEqual(correct.count(finding["new"]), 1)
+        wrong = correct.replace(finding["new"], finding["old"])
+        self.draft.write_text(wrong)
+        args = ["--workdir", self.work.root]
+        self.assertEqual(main([
+            "propose-revisions", *args, "--findings", str(VELOCITY / "revisions/findings.json"),
+        ]), 0)
+        token = self.work.load_state()["propose-revisions"]["review"]
+        self.assertEqual(self.draft.read_text(), wrong)
+        self.assertEqual(main([
+            "apply-revisions", *args, "--review", token, "--accept", "detection", "--reject", "tone",
+            "--defer", "spacing", *(["--build"] if TEX else []),
+        ]), 0)
+        revised = Path(self.work.latest_draft())
+        self.assertEqual(revised.read_text(), correct)
+        self.assertEqual(revised.with_name("input_paper.tex").read_text(), wrong)
+        if TEX:
+            self.assertTrue(revised.with_suffix(".pdf").is_file())
+        self.assertEqual(main(["review-draft", *args]), 0)
+        report = read_json(revised.with_name("final_refined_paper_review.json"))
+        self.assertFalse(report["measurements"])
+        self.assertEqual(len(report["opening"]), 3)
+        self.assertEqual(report["counts"]["incomplete"], 3)
+
     def test_review_catches_mutations_in_both_prose_and_table(self):
         from pipeline.verification import numerical_review
 
