@@ -110,12 +110,48 @@ class RevisionTests(unittest.TestCase):
         self.assertEqual(read_json(out.parent / "decisions.json"), decisions)
         self.model.assert_not_called()
 
+    def test_questions_survive_automatic_refinement_and_scratch_copy(self):
+        first = self.proposal()
+        self.assertEqual(self.decide(first), 0)
+        decisions = Path(self.work.latest_draft()).with_name("decisions.json")
+        questions = read_json(decisions)["open_questions"]
+        empty = Path(self.work.root, "empty.json")
+        empty.write_text(json.dumps({"complete": True, "findings": [], "questions": []}))
+
+        def render(texfile_path):
+            src = Path(texfile_path)
+            shutil.copy(src, src.with_name("final_refined_paper.tex"))
+            src.with_name("content_refinement_worklog.json").write_text("{}")
+            src.with_name("final_refined_paper.pdf").touch()
+
+        with patch("methods.agents.content_refinement_agent.ContentRefinementAgent.run", side_effect=render):
+            self.assertEqual(self.cli("refine", "--review-model", "review"), 0)
+        copy = self.draft.with_name("author.tex")
+        shutil.copy(self.work.latest_draft(), copy)
+        for args in ([], ["--from-tex", copy]):
+            with self.subTest(args=args):
+                self.assertEqual(self.cli("propose-revisions", "--findings", empty, *args), 0)
+                token = self.work.load_state()["propose-revisions"]["review"]
+                proposal = Path(self.work.refine_dir, "proposals", token, "review.json")
+                self.assertEqual(read_json(proposal)["open_questions"], questions)
+        decisions.unlink()
+        with self.assertRaisesRegex(SystemExit, "decisions.json"):
+            self.cli("apply-revisions", "--review", token)
+        with self.assertRaisesRegex(SystemExit, "decisions.json"):
+            self.cli("propose-revisions", "--findings", empty)
+
     def test_stale_inputs_and_ambiguous_choices(self):
         folder = self.proposal()
         for ids in (["tone"], ["tone", "tone", "spacing"], ["tone", "spacing", "bad"]):
             with self.assertRaisesRegex(WorkspaceError, "exactly once"):
                 revisions.apply(self.work, review=folder.name, accept=["detection"], reject=ids)
-        for path in (self.plot, self.bib, Path(self.work.template), Path(self.work.log)):
+        for path in (
+            self.plot,
+            self.bib,
+            Path(self.work.template),
+            Path(self.work.log),
+            Path(self.work.idea),
+        ):
             before = path.read_bytes()
             path.write_bytes(before + b"x")
             with self.assertRaisesRegex(SystemExit, "sources or build files changed"):

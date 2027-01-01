@@ -76,7 +76,7 @@ in the synthetic bibliography still generate warnings.
 ## Continue or recover
 
 Use `propose-revisions` again on the latest draft to see the open questions.
-A later `apply-revisions --review ID` can record specific answers as resolved
+A later `apply-revisions --review ID` can mark individual questions resolved
 with `--resolve QUESTION_ID ...`. The previous decisions remain on disk.
 Deferred edits become questions with the originating proposal ID and finding
 ID. A reviewer must propose the edit again before it can be accepted.
@@ -87,6 +87,10 @@ preserves the draft as it stood when the author decided, along with its
 build inputs and final TeX. To branch from an earlier version, pass its
 `input_paper.tex` or `final_refined_paper.tex` to `propose-revisions --from-tex`.
 The next round receives a new number.
+Open questions follow the latest author decisions in this workspace, including
+after an automated refinement, a fresh write or a hand-edited copy. Keep each
+project in its own workspace. Restore a missing or modified decisions.json
+from backup before continuing.
 
 The [offline tests](../../../../tests/test_revisions.py) also exercise stale
 inputs, overlapping replacements, failed reviews and failed builds.

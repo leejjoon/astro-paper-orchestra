@@ -104,11 +104,22 @@ def _inventory(folder):
     return {str(p.relative_to(folder)): file_digest(p) for p in folder.rglob("*") if p.is_file()}
 
 
-def _load_questions(draft):
-    path = draft.with_name("decisions.json")
-    if not path.exists():
+def _load_questions(work):
+    """The latest author decisions follow the project across rewrites and copies."""
+    state = work.load_state()
+    numbers = [
+        int(key.removeprefix("refine_round_"))
+        for key, record in state.items()
+        if re.fullmatch(r"refine_round_\d+", key) and record.get("review")
+    ]
+    if not numbers:
         return {}
+    number = max(numbers)
+    record = state[f"refine_round_{number}"]
+    path = Path(work.refine_dir, f"round_{number}", "decisions.json")
     try:
+        if file_digest(path) != record["decisions_sha256"]:
+            raise ValueError
         questions = json.loads(path.read_text(encoding="utf-8"))["open_questions"]
         if not isinstance(questions, dict) or any(not isinstance(v, str) for v in questions.values()):
             raise ValueError
@@ -209,6 +220,7 @@ def propose(work, *, findings=None, from_tex=None, model=None):
     require(draft, "Run write or supply --from-tex.")
     bib = draft.parent if draft.with_name("references.bib").is_file() else work.latex
     binding = check_manuscript(work, draft, bib_dir=bib)
+    questions = _load_questions(work)
     token = uuid.uuid4().hex[:12]
     folder = Path(work.refine_dir, "proposals", token)
     _snapshot(work, draft, folder)
@@ -216,7 +228,6 @@ def propose(work, *, findings=None, from_tex=None, model=None):
         name: (folder / "sources" / f"{name}.md").read_text(encoding="utf-8") for name in ("idea", "log")
     }
     inputs["draft"] = (folder / "input_paper.tex").read_text(encoding="utf-8")
-    questions = _load_questions(draft)
     data = {
         "id": token,
         "draft": os.path.relpath(draft, work.root),
@@ -271,6 +282,7 @@ def _selected(work, token):
         work.latest_draft(), work.root
     ):
         raise WorkspaceError("A newer manuscript is current. Generate a new proposal.")
+    _load_questions(work)
     return folder, data
 
 
@@ -327,7 +339,9 @@ def apply(work, *, review, accept=(), reject=(), defer=(), resolve=(), build=Fal
     binding = check_manuscript(work, candidate / "input_paper.tex")
     if list(binding) != data["binding"]:
         raise WorkspaceError("Literature review changed. Generate a new proposal.")
-    check_manuscript(work, output, expected=binding)
+    check_manuscript(
+        work, output, expected=binding, bib_dir=candidate if Path(work.citation_map).is_file() else None
+    )
     (candidate / "accepted.diff").write_text(_diff(current, selected, output.name), encoding="utf-8")
     _save(
         candidate / "decisions.json",
@@ -353,6 +367,12 @@ def apply(work, *, review, accept=(), reject=(), defer=(), resolve=(), build=Fal
     number = data["round"] + 1
     target = Path(work.refine_dir, f"round_{number}")
     candidate.rename(target)
-    work.mark(f"refine_round_{number}", input=data["draft"], review=review, open_questions=len(questions))
+    work.mark(
+        f"refine_round_{number}",
+        input=data["draft"],
+        review=review,
+        open_questions=len(questions),
+        decisions_sha256=file_digest(target / "decisions.json"),
+    )
     print(f"Saved {target / output.name} · {len(questions)} open questions in decisions.json")
     return str(target / output.name)

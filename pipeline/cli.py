@@ -111,8 +111,11 @@ def status(work: Workspace):
         print(f"  {'[x]' if s else '[ ]'} {step:11s} {s['finished'] if s else ''}{problems(s)}")
     proposal = state.get("propose-revisions")
     if proposal:
-        last = state.get(f"refine_round_{work.last_round_number()}", {})
-        outcome = "applied" if last.get("review") == proposal["review"] else proposal["status"]
+        applied = any(
+            entry.get("review") == proposal["review"]
+            for key, entry in state.items() if key.startswith("refine_round_")
+        )
+        outcome = "applied" if applied else proposal["status"]
         print(f"  Latest proposal {proposal['review']} · {outcome}")
     for r in work.refine_rounds():
         s = state.get(f"refine_{r}", {})
